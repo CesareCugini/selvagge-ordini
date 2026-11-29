@@ -401,6 +401,7 @@ h2{font-family:'DM Serif Display',serif;font-size:19px;margin-bottom:4px}
 .dash-date{padding:4px 7px;border:1.5px solid var(--tan);border-radius:6px;font-size:12px;background:var(--white);color:var(--earth)}
 .dash-cfr{font-size:11px;color:var(--bark);margin-left:6px}
 #sc-invia:disabled{opacity:.45;cursor:not-allowed}
+.wa-b{display:inline-flex;align-items:center;justify-content:center;margin-left:4px;width:22px;height:20px;border-radius:5px;background:#e3f6e8;border:1px solid #9bd3a9;text-decoration:none;font-size:12px;flex:0 0 auto}.wa-b:hover{background:#c9eed3}.wa-b.no{background:#f1efe9;border-color:#d8d2c4;filter:grayscale(1);opacity:.55}.wa-b.no:hover{opacity:.9}
 .sc-t{width:100%;border-collapse:collapse;font-size:12px}.sc-t th{position:sticky;top:0;background:var(--cream,#f5f0e8);text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.4px;color:var(--bark);padding:6px 8px;border-bottom:1px solid var(--tan)}
 .sc-t td{padding:6px 8px;border-bottom:1px solid var(--tan);vertical-align:top}.sc-s{font-size:10.5px;color:var(--bark)}.sc-e{font-size:11px;color:var(--rust)}.sc-a{font-size:11px;color:#9a6a12}
 .dd-tit{font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--earth);margin:14px 0 4px}
@@ -525,10 +526,12 @@ tr.intestazione-row:first-child td{border-top:0}
     <button class="btn btn-ghost" onclick="openProm('')" style="font-size:11px">🔔 Promemoria</button>
     <button class="btn btn-earth" onclick="openReport()">📋 Stampa report</button>
     <button class="btn btn-earth" id="btn-stsel" onclick="stampaSelezionati()" style="display:none">🖨 Stampa selezionati (<span id="n-sel">0</span>)</button>
+    <button class="btn btn-ghost" onclick="openGiroMsg()" title="Manda su WhatsApp il messaggio a tutti i clienti del giorno con contatto &quot;mandare msg&quot;, uno dopo l'altro">💬 Giro messaggi</button>
     <button class="btn btn-ghost" onclick="openSeac()" title="Prepara gli ordini del giorno come impegni da evadere in Seac">📤 Invia a Seac</button>
     <button class="btn btn-ghost" onclick="assegnaLotti()" title="Assegna i lotti a tutti gli ordini del giorno, partendo dal lotto che scade prima. I lotti scelti a mano e gli ordini già stampati non vengono toccati.">🏷 Assegna lotti</button>
     <button class="btn btn-moss" id="btn-stda" onclick="stampaTutti()" title="Stampa tutti gli ordini del giorno non ancora stampati">🖨 Stampa da stampare (<span id="n-da">0</span>)</button>
   </div>
+  <div id="rich-box"></div>
   <div id="prom-box"></div>
   <div class="wrap-table">
     <table class="xt">
@@ -646,6 +649,31 @@ tr.intestazione-row:first-child td{border-top:0}
 </div>
 
 <!-- MODAL DATI GDO -->
+<!-- MODAL RISPOSTE ONLINE -->
+<div class="moverlay" id="m-rich">
+  <div class="modal" style="max-width:760px;width:96%">
+    <h3>Risposte online dei clienti</h3>
+    <div style="font-size:12px;color:var(--bark);margin-bottom:10px">Gli ordini online sono già stati inseriti nel giorno di consegna, sulla riga del cliente oppure come fuori programma.</div>
+    <div style="max-height:60vh;overflow:auto;border:1px solid var(--tan);border-radius:6px">
+      <table class="sc-t"><thead><tr><th>Consegna</th><th>Cliente</th><th>Ordine</th><th>Nel gestionale</th><th></th></tr></thead><tbody id="rc-body"></tbody></table>
+    </div>
+    <div class="mactions"><button class="btn btn-ghost" onclick="closeM('m-rich')">Chiudi</button><button class="btn btn-moss" onclick="segnaVisti()">Segna come visti</button></div>
+  </div>
+</div>
+<!-- MODAL GIRO MESSAGGI -->
+<div class="moverlay" id="m-giromsg">
+  <div class="modal" style="max-width:620px;width:96%">
+    <h3>Giro messaggi — <span id="gm-tit"></span></h3>
+    <div id="gm-info" style="font-size:12px;margin-bottom:10px;line-height:1.5"></div>
+    <div style="max-height:55vh;overflow:auto;border:1px solid var(--tan);border-radius:6px">
+      <table class="sc-t"><thead><tr><th>Cliente</th><th>Esito</th><th></th></tr></thead><tbody id="gm-body"></tbody></table>
+    </div>
+    <div class="mactions" style="flex-wrap:wrap">
+      <button class="btn btn-ghost" onclick="closeM('m-giromsg')">Chiudi</button>
+      <button class="btn btn-moss" id="gm-avanti" onclick="avantiGiroMsg()">Inizia</button>
+    </div>
+  </div>
+</div>
 <!-- MODAL INVIO A SEAC -->
 <div class="moverlay" id="m-seac">
   <div class="modal" style="max-width:1000px;width:96%">
@@ -849,6 +877,7 @@ tr.intestazione-row:first-child td{border-top:0}
       <div class="frow"><label>Provincia</label><input type="text" id="cl-prov" maxlength="3"></div>
       <div class="frow"><label>Pagamento abituale</label><select id="cl-pag"></select></div>
       <div class="frow" style="grid-column:1/3"><label>Contatto (come si contatta il cliente)</label><input type="text" id="cl-ct" list="dl-ct" autocomplete="off" placeholder="Es. mandare msg, scrive lui"></div>
+      <div class="frow" style="grid-column:1/3"><label>Cellulare per i messaggi WhatsApp</label><input type="tel" id="cl-cell" autocomplete="off" placeholder="Es. 347 123 4567"></div>
       <div class="frow" style="grid-column:1/3"><label>Indirizzo - Note di consegna - Note di fatturazione</label><textarea id="cl-cons" rows="2" placeholder="Indirizzo, orari, telefono, giorno di consegna, note di fatturazione"></textarea></div>
       <div class="frow" style="grid-column:1/3"><label>Documento da emettere (compare nel report)</label><input type="text" id="cl-doc" list="doc-list" autocomplete="off" placeholder="Es. DDT, FT, FT 1° ordine del mese"></div>
     </div>
@@ -1139,7 +1168,7 @@ function salvaInAttesa(){if(st){clearTimeout(st);st=null;sync()}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')salvaInAttesa();else if(AVVIATA)leggiServer()});
 window.addEventListener('pagehide',salvaInAttesa);
 // lettura dal server, gratuita entro 100.000 al giorno: ogni 5 minuti e quando si riapre l'app, per vedere gli ordini inseriti dagli altri
-async function leggiServer(){if(syncing||document.visibilityState==='hidden')return;const prima=statoLocale();try{await pullMerge();dot(st?'attesa':'ok')}catch{dot('err')}if(statoLocale()!==prima)aggiornaVista()}
+async function leggiServer(){if(document.visibilityState!=='hidden')leggiRichieste();if(syncing||document.visibilityState==='hidden')return;const prima=statoLocale();try{await pullMerge();dot(st?'attesa':'ok')}catch{dot('err')}if(statoLocale()!==prima)aggiornaVista()}
 setInterval(()=>{if(AVVIATA)leggiServer()},OGNI_LETTURA);
 // per ogni settimana tiene la versione modificata più di recente (locale o server)
 function mergeOrd(srv,loc){
@@ -1324,7 +1353,7 @@ function render(){setTimeout(altezzaTitoli,0);mostraNotaAut();
     const pinHtml=`&nbsp;<span class="pin${fxr?' on':''}" onclick="openFisso(${idx})" title="${fxr?(haFisso(fxr)?'Ordine fisso del '+GG.toLowerCase()+': '+fmtFisso(fxr.fisso)+(fxr.fisso_nota?' · ':''):'Nota fissa del '+GG.toLowerCase()+': ')+esc(fxr.fisso_nota||''):'Imposta un ordine fisso per ogni '+GG.toLowerCase()}">📌</span>`;
 
     return`<tr class="${cls}" data-idx="${idx}">
-      <td class="td-cl"><label class="selw" style="${tu>0&&!c.nascosto?'':'visibility:hidden'}" title="Seleziona per stampare"><input type="checkbox" class="selc" ${SEL.has(selKey(c))?'checked':''} onchange="toggleSel(this.dataset.n,this.checked)" data-n="${esc(selKey(c))}"></label>${c.split?'':`<span class="drag-h" onpointerdown="iniziaTrascina(event,${idx})" title="Tieni premuto e trascina per spostare il cliente">≡</span>`}${c.split?`<span class="split-nm cl-nm" title="${esc(c.nome)}">↳ ${esc(c.nome)}</span><span class="badge badge-split">altro lotto</span>`:`<span class="cl-nm" title="${esc(c.nome)}">${esc(c.nome)}</span>`}${c.split?'':badges}${c.split||c.fp?'':pinHtml}${ncHtml}${c.split?'':seacBadge(lista,idx)}</td>
+      <td class="td-cl"><label class="selw" style="${tu>0&&!c.nascosto?'':'visibility:hidden'}" title="Seleziona per stampare"><input type="checkbox" class="selc" ${SEL.has(selKey(c))?'checked':''} onchange="toggleSel(this.dataset.n,this.checked)" data-n="${esc(selKey(c))}"></label>${c.split?'':`<span class="drag-h" onpointerdown="iniziaTrascina(event,${idx})" title="Tieni premuto e trascina per spostare il cliente">≡</span>`}${c.split?`<span class="split-nm cl-nm" title="${esc(c.nome)}">↳ ${esc(c.nome)}</span><span class="badge badge-split">altro lotto</span>`:`<span class="cl-nm" title="${esc(c.nome)}">${esc(c.nome)}</span>${waBtn(c.nome)}`}${c.split?'':badges}${c.split||c.fp?'':pinHtml}${ncHtml}${c.split?'':seacBadge(lista,idx)}</td>
       <td class="td-ct">${c.split?'':`<select class="ct-f" onchange="cambiaContatto(this)" onmouseenter="tipNota(this)" onmouseleave="tipNotaOff()" onfocus="tipNotaOff()" data-n="${esc(c.nome)}">${opzContatto(contattoFisso(c.nome))}</select><input class="ct-e ${classeEsito(c.esito)}" list="dl-es" value="${esc(c.esito||'')}" placeholder="esito" title="Esito di questo giorno: ordine, niente, no risp…" onchange="setEsito(${idx},this.value,this)">`}</td>
       ${clienteGdo(c.nome,zonaDiRiga(lista,idx),c)?`<td class="td-n" colspan="2"><input class="nin${c.note_ci?' vv':''}" type="text" value="${esc(c.note_ci||'')}" placeholder="" title="Nota GDO: esce sia sul biglietto sia nel report" onchange="setNoteCi(${idx},this.value);tipNotaOff()" onmouseenter="tipNota(this)" onmouseleave="tipNotaOff()" oninput="tipNotaOff()">${!c.split?`<div class="gdo-box${gdoCompleto(c)?'':' manca'}" onclick="openGdo(${idx})" title="N. ordine, colli, bancali e lotto">${gdoRiassunto(c)||'📦 inserisci dati GDO'}</div>`:''}</td>`:`<td class="td-n"><input class="nin${c.note_ci?' vv':''}" type="text" value="${esc(c.note_ci||'')}" placeholder="—" title="Nota per il centro di imballaggio: esce sul biglietto" onchange="setNoteCi(${idx},this.value);tipNotaOff()" onmouseenter="tipNota(this)" onmouseleave="tipNotaOff()" oninput="tipNotaOff()"></td><td class="td-n"><input class="nin${noteVal?' vv':''}" type="text" value="${noteVal.replace(/"/g,'&quot;')}" placeholder="—" title="Nota per gli autisti: esce nel report" onchange="setNote(${idx},this.value);tipNotaOff()" onmouseenter="tipNota(this)" onmouseleave="tipNotaOff()" oninput="tipNotaOff()"></td>`}
       <td class="qty-cell"><input class="qin${c.colli?' vv':''}" type="number" min="0" value="${c.colli||''}" title="Colli" onchange="setColli(${idx},this.value,this)" onfocus="this.select()"></td>
@@ -1524,6 +1553,36 @@ function allineaPagamenti(){
   settAperte((l,g,w)=>{if(dataDi(w,g)<OGGI)return false;let m=false;
     l.forEach(r=>{if(r.intestazione||r.omaggio||r.tipo_om||r.pagamento)return;const p=(an[r.nome]||{}).pagamento;if(p){r.pagamento=p;m=true}});if(m)tot=true;return m});
   return tot;
+}
+// ── MESSAGGI WHATSAPP AI CLIENTI ──
+const MSG_UOVA='Ciao, per domani hai bisogno di uova?';
+// numero internazionale per WhatsApp: solo cifre, con il prefisso 39 se manca
+function numeroWa(t){let d=String(t||'').replace(/[^\d+]/g,'');if(d.startsWith('+'))d=d.slice(1);else if(d.startsWith('00'))d=d.slice(2);else if(/^3\d{8,9}$/.test(d))d='39'+d;return /^\d{10,15}$/.test(d)?d:''}
+// con la data di consegna il messaggio contiene anche il link personale per ordinare online
+function testoMsg(nome,data){const l=data?linkOrdine(nome,data):'';return MSG_UOVA+(l?'\n\nPuoi ordinare qui: '+l:'')}
+function linkWa(nome,data){const n=numeroWa((getAnag()[nome]||{}).cellulare);return n?'https://wa.me/'+n+'?text='+encodeURIComponent(testoMsg(nome,data)):''}
+// il tasto c'è sempre: senza cellulare è grigio e apre la scheda del cliente per inserirlo
+function waBtn(nome){const l=linkWa(nome,dataDi(SETT,GG));return l?`<a class="wa-b" href="${l}" target="_blank" rel="noopener" title="Manda su WhatsApp: ${esc(MSG_UOVA)}" onclick="event.stopPropagation()">💬</a>`
+  :`<a class="wa-b no" href="#" title="Manca il cellulare: tocca per inserirlo nella scheda cliente" onclick="event.preventDefault();event.stopPropagation();waSenzaNumero(this.dataset.n)" data-n="${esc(nome)}">💬</a>`}
+async function waSenzaNumero(nome){
+  if(!await chiediSiNo('"'+nome+'" non ha un cellulare per WhatsApp.\n\nVuoi inserirlo adesso nella scheda cliente?'))return;
+  openCliente(nome);setTimeout(()=>{const el=document.getElementById('cl-cell');if(el){el.focus();el.scrollIntoView({block:'center'})}},150);
+}
+// numeri di cellulare già scritti nelle note di consegna: copiati una volta nel nuovo campo cellulare
+const CELL_ESCLUSI=["COCO' SAS DI PASTA GIUSEPPE"];
+// toglie il cellulare copiato dalle note ai clienti esclusi, se il dispositivo l'aveva già copiato
+function cellulariEsclusi1(){
+  const t=getTpl();if((t._fatte||[]).includes('cellx1'))return false;
+  const an=getAnag();let m=false;CELL_ESCLUSI.forEach(k=>{if(an[k]&&an[k].cellulare){delete an[k].cellulare;m=true}});if(m)setAnag(an);
+  const t2=getTpl();t2._fatte=(t2._fatte||[]).concat('cellx1');setTpl(t2);return true;
+}
+function cellulariDaNote1(){
+  const t=getTpl();if((t._fatte||[]).includes('cell1'))return false;
+  const an=getAnag();let m=false;
+  Object.keys(an).forEach(k=>{const a=an[k];if(!a||a.cellulare||CELL_ESCLUSI.includes(k))return;const r=String(a.consegna||'').match(/(?:\+39\s?)?3\d{2}[\s.\-\/]?\d{3}[\s.\-\/]?\d{3,4}/);if(r&&numeroWa(r[0])){a.cellulare=r[0].trim();m=true}});
+  if(m)setAnag(an);
+  const t2=getTpl();t2._fatte=(t2._fatte||[]).concat('cell1');setTpl(t2);
+  return true;
 }
 function pagamentoFp1(){
   const t=getTpl();if((t._fatte||[]).includes('pagfp1'))return false;
@@ -2354,6 +2413,7 @@ function openCliente(nome){
   document.getElementById('cl-doc').value=a.documento||'';
   document.getElementById('cl-ct').value=a.contatto||'';
   document.getElementById('cl-cons').value=a.consegna||'';
+  document.getElementById('cl-cell').value=a.cellulare||'';
   const sd=a.seac||{};const larghi=['nom','ind','mailc','pec','mail'];
   document.getElementById('cl-seac').innerHTML=SEAC_CAMPI.map(([k,l])=>`<div class="frow${larghi.includes(k)?' w2':''}"><label>${l}</label><input type="text" id="cs-${k}" value="${esc(sd[k]||'')}" autocomplete="off"></div>`).join('');
   document.getElementById('cl-pag').innerHTML=PAG_OPT.map(o=>`<option value="${o}"${(a.pagamento||'')===o?' selected':''}>${o?pagAbbr(o)+' — '+o:'—'}</option>`).join('');
@@ -2433,6 +2493,8 @@ async function salvaCliente(){
   const listino=document.getElementById('cl-listino').value;
   const contatto=document.getElementById('cl-ct').value.trim();
   const consegna=document.getElementById('cl-cons').value.trim();
+  const cellulare=document.getElementById('cl-cell').value.trim();
+  if(cellulare&&!numeroWa(cellulare)){avviso('Il numero di cellulare "'+cellulare+'" non sembra valido');return}
   const seac={};SEAC_CAMPI.forEach(([k])=>{const v=document.getElementById('cs-'+k).value.trim();if(v)seac[k]=v});
   const prezzi={};FORMATI.forEach(f=>{const v=document.getElementById('cp-'+f).value;if(v!=='')prezzi[f]=parseFloat(v)||0});
   const giri=GIORNI.map(g=>({g,on:document.getElementById('cg-'+g).checked,zona:document.getElementById('cz-'+g).value}));
@@ -2443,7 +2505,8 @@ async function salvaCliente(){
   an[nome]={...prec,prov,note_conf,pagamento,listino,prezzi};if(documento)an[nome].documento=documento;else delete an[nome].documento;
   if(contatto)an[nome].contatto=contatto;else delete an[nome].contatto;
   if(consegna)an[nome].consegna=consegna;else delete an[nome].consegna;
-  if(Object.keys(seac).length)an[nome].seac=seac;else delete an[nome].seac;setAnag(an);
+  if(cellulare)an[nome].cellulare=cellulare;else delete an[nome].cellulare;
+  if(Object.keys(seac).length)an[nome].seac=seac;else delete an[nome].seac;if(!an[nome].tok)an[nome].tok=nuovoToken();setAnag(an);pubblicaClienti();
   const att=(elencoClienti().find(c=>c.nome===nome)||{giri:[]}).giri;
   const tenuti=[];
   giri.forEach(({g,on,zona})=>{
@@ -3641,6 +3704,125 @@ function applicaCorrezioniZone(){
 }
 
 // ── INIT ──────────────────────────────────────────────
+// ── ORDINI ONLINE DEI CLIENTI (pagina ordina.html + Worker selvagge-ordini-clienti) ──
+const WORKER_CLI='https://selvagge-ordini-clienti.cesare-cugini.workers.dev';
+const ORDINA_URL='https://cesarecugini.github.io/selvagge-ordini/ordina.html';
+// ogni cliente ha un codice personale per il suo link, così nessuno può ordinare a nome di altri
+function nuovoToken(){const a=new Uint8Array(9);crypto.getRandomValues(a);return [...a].map(x=>(x%36).toString(36)).join('')}
+function assegnaToken(){const an=getAnag();let m=false;Object.keys(an).forEach(k=>{if(an[k]&&!an[k].tok){an[k].tok=nuovoToken();m=true}});if(m)setAnag(an);return m}
+function linkOrdine(nome,data){const t=(getAnag()[nome]||{}).tok;return t?ORDINA_URL+'?t='+t+'&d='+data:''}
+// formati che il cliente ha ordinato nelle ultime 8 settimane: sono quelli che vede per primi nella pagina
+function formatiSoliti(nome){
+  const o=LS.g('slv_ord_v1',{});const lim=isoLoc(new Date(Date.now()-56*864e5));const usati=new Set();
+  Object.keys(o).filter(w=>w>=lim).forEach(w=>GIORNI.forEach(g=>((o[w]||{})[g]||[]).forEach(c=>{if(!c.intestazione&&c.nome===nome)FORMATI.forEach(f=>{if((c.formati||{})[f])usati.add(f)})})));
+  return FORMATI.filter(f=>usati.has(f));
+}
+// pubblica sul server l'elenco dei codici personali, solo quando cambia (ogni invio consuma un salvataggio Cloudflare)
+async function pubblicaClienti(){
+  const an=getAnag();const m={};
+  Object.keys(an).sort().forEach(k=>{const a=an[k];if(a&&a.tok)m[a.tok]={n:k}});
+  const txt=JSON.stringify(m);if(ST.getItem('slv_pub_cli')===txt)return;
+  try{const r=await fetch(WORKER_CLI+'/clienti',{method:'PUT',headers:{'Content-Type':'application/json','X-Auth-Token':SYNC_TOKEN},body:txt});if(r.ok)ST.setItem('slv_pub_cli',txt)}catch(e){}
+}
+// Gli ordini online entrano da soli nel gestionale: a ogni lettura (all'avvio e ogni 5 minuti) quelli nuovi
+// vanno sulla riga del cliente nel giorno di consegna, oppure come fuori programma; poi si tolgono dal server.
+function richFatte(){try{return JSON.parse(ST.getItem('slv_rich_fatte')||'[]')}catch{return[]}}
+function richLog(){try{return JSON.parse(ST.getItem('slv_rich_log')||'[]')}catch{return[]}}
+function giornoDi(d){return GIORNI[(new Date(d+'T12:00:00').getDay()+6)%7]}
+let leggendoRich=false;
+async function leggiRichieste(){
+  if(leggendoRich)return;leggendoRich=true;
+  try{
+    const r=await fetch(WORKER_CLI+'/richieste',{headers:{'X-Auth-Token':SYNC_TOKEN},cache:'no-store'});
+    if(r.ok){
+      const fatte=new Set(richFatte());
+      const nuove=(await r.json()).filter(x=>!fatte.has(x.id)).sort((a,b)=>a.ts-b.ts);
+      if(nuove.length){
+        const log=richLog();
+        nuove.forEach(x=>{const esito=applicaRichiesta(x);log.unshift({id:x.id,n:x.n,d:x.d,f:x.f,x:x.x,nota:x.nota,ts:x.ts,esito,visto:false})});
+        ST.setItem('slv_rich_log',JSON.stringify(log.slice(0,200)));
+        ST.setItem('slv_rich_fatte',JSON.stringify(richFatte().concat(nuove.map(x=>x.id)).slice(-500)));
+        try{await fetch(WORKER_CLI+'/fatto',{method:'POST',headers:{'Content-Type':'application/json','X-Auth-Token':SYNC_TOKEN},body:JSON.stringify({ids:nuove.map(x=>x.id)})})}catch(e){}
+        aggiornaVista();
+      }
+    }
+  }catch(e){}
+  leggendoRich=false;boxRichieste();
+}
+// scrive la risposta nel giorno giusto senza cambiare il giorno che si sta guardando
+function applicaRichiesta(r){
+  const g=giornoDi(r.d);if(!GIORNI.includes(g))return'giorno non di consegna: non inserito';
+  const w=lunediDi(new Date(r.d+'T12:00:00'));const salva=SETT;SETT=w;
+  try{
+    const lista=initG(g);
+    let i=lista.findIndex(c=>!c.intestazione&&!c.split&&!c.omaggio&&!c.tipo_om&&c.nome===r.n);
+    if(r.x){if(i>=0){lista[i].esito='niente';setG(g,lista)}return'niente'}
+    let esito='inserito sulla sua riga';
+    if(i>=0){
+      const c=lista[i];const gia=FORMATI.filter(f=>(c.formati||{})[f]).map(f=>f+'×'+c.formati[f]).join(' ');
+      if(gia)esito='sostituito l\'ordine precedente: '+gia;
+      togliSplitDi(lista,i+1,c.nome);c.formati={...r.f};c.stampato=false;
+    }else{
+      const an=getAnag()[r.n]||{};
+      const c={nome:r.n,prov:an.prov||'',note_conf:'',note_ord:'',formati:{...r.f},lotto:'',stampato:false,fp:true,pagamento:an.pagamento||'',zona_cons:(an.prov||'BG').toUpperCase()==='BG'?'BERGAMO':'FUORI BERGAMO'};
+      if(lista.some(x=>x.intestazione&&x.nome==='FUORI PROGRAMMA'))inserisciInZona(lista,c,'FUORI PROGRAMMA');else lista.push(c);
+      i=lista.indexOf(c);esito='aggiunto come fuori programma';
+    }
+    const c=lista[i];c.esito='ordine';
+    if(r.nota)c.note_ci=(c.note_ci?c.note_ci+' · ':'')+'Cliente: '+r.nota;
+    setG(g,lista);return esito;
+  }finally{SETT=salva}
+}
+function boxRichieste(){
+  const el=document.getElementById('rich-box');if(!el)return;
+  const n=richLog().filter(x=>!x.visto).length;
+  el.innerHTML=n?`<button class="btn btn-straw" onclick="openRich()" style="margin:0 0 8px;font-weight:700">📥 ${n} ${n===1?'risposta online arrivata':'risposte online arrivate'}</button>`:'';
+}
+function openRich(){renderRich();document.getElementById('m-rich').classList.add('open')}
+function renderRich(){
+  const log=richLog().filter(x=>!x.visto);
+  document.getElementById('rc-body').innerHTML=log.map(r=>`<tr>
+    <td style="white-space:nowrap"><b>${giornoDi(r.d)||'?'}</b><div class="sc-s">${fmtD(r.d)}</div></td>
+    <td><b>${esc(r.n)}</b><div class="sc-s">ricevuto ${new Date(r.ts).toLocaleString('it-IT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</div></td>
+    <td>${r.x?'<i>Questa volta no</i>':Object.entries(r.f||{}).map(([f,q])=>`<div>${f} × ${q}</div>`).join('')}${r.nota?`<div class="sc-a">Nota: ${esc(r.nota)}</div>`:''}</td>
+    <td class="sc-s">${esc(r.esito||'')}</td>
+    <td><button class="btn btn-ghost" onclick="vaiSett(lunediDi(new Date('${r.d}T12:00:00')),'${giornoDi(r.d)}');closeM('m-rich')">Vai al giorno</button></td></tr>`).join('')
+    ||'<tr><td colspan="5" style="text-align:center;color:var(--bark);padding:16px">Nessuna risposta nuova</td></tr>';
+}
+function segnaVisti(){const log=richLog();log.forEach(x=>x.visto=true);ST.setItem('slv_rich_log',JSON.stringify(log));boxRichieste();closeM('m-rich')}
+// ── GIRO MESSAGGI: WhatsApp a tutti i clienti del giorno con contatto "mandare msg" ──
+let GIRO_MSG=[];
+function clientiGiroMsg(){
+  const lista=initG(GG);const visti=new Set();const out=[];
+  lista.forEach((c,i)=>{if(c.intestazione||c.split||c.omaggio||c.tipo_om)return;
+    if(contattoFisso(c.nome).trim().toLowerCase()!=='mandare msg'||visti.has(c.nome))return;visti.add(c.nome);out.push({nome:c.nome,idx:i})});
+  return out;
+}
+function openGiroMsg(){GIRO_MSG=clientiGiroMsg();renderGiroMsg();document.getElementById('m-giromsg').classList.add('open')}
+function renderGiroMsg(){
+  const lista=initG(GG);
+  document.getElementById('gm-tit').textContent=GG+' '+fmtD(dataDi(SETT,GG));
+  const fatti=GIRO_MSG.filter(x=>(lista[x.idx]||{}).esito).length;
+  const senza=GIRO_MSG.filter(x=>!linkWa(x.nome)).length;
+  document.getElementById('gm-info').innerHTML=`${GIRO_MSG.length} clienti con contatto "mandare msg" · <b>${fatti}</b> già contattati${senza?` · <b style="color:var(--rust)">${senza} senza cellulare</b>`:''}<br><span style="color:var(--bark)">Messaggio: "${esc(MSG_UOVA)}" più il link personale per ordinare online</span>`;
+  const prossimo=prossimoGiroMsg();
+  document.getElementById('gm-body').innerHTML=GIRO_MSG.map((x,k)=>{const c=lista[x.idx]||{};const l=linkWa(x.nome);
+    return `<tr${k===prossimo?' style="background:#eef7e9"':''}><td><b>${esc(x.nome)}</b><div class="sc-s">${l?esc((getAnag()[x.nome]||{}).cellulare):'<span style="color:var(--rust)">manca il cellulare</span>'}</div></td>
+      <td>${c.esito?`<span class="ct-e ${classeEsito(c.esito)}" style="display:inline-block;padding:2px 6px;border-radius:4px">${esc(c.esito)}</span>`:'—'}</td>
+      <td style="text-align:right;white-space:nowrap">${l?`<button class="btn btn-ghost" onclick="inviaGiroMsg(${k})">💬 Invia</button>`:`<button class="btn btn-ghost" onclick="closeM('m-giromsg');waSenzaNumero(${JSON.stringify(x.nome).replace(/"/g,'&quot;')})">+ cellulare</button>`}</td></tr>`}).join('')
+    ||'<tr><td colspan="3" style="text-align:center;color:var(--bark);padding:16px">Nessun cliente con contatto "mandare msg" in questo giorno</td></tr>';
+  const b=document.getElementById('gm-avanti');
+  if(prossimo<0){b.textContent='✓ Giro completato';b.disabled=true}else{b.textContent=(fatti?'Avanti: ':'Inizia: ')+GIRO_MSG[prossimo].nome;b.disabled=false}
+}
+// il prossimo cliente con cellulare non ancora contattato in questo giorno
+function prossimoGiroMsg(){const lista=initG(GG);return GIRO_MSG.findIndex(x=>linkWa(x.nome)&&!(lista[x.idx]||{}).esito)}
+function inviaGiroMsg(k){
+  const x=GIRO_MSG[k];if(!x)return;const l=linkWa(x.nome,dataDi(SETT,GG));if(!l)return;
+  window.open(l,'_blank');
+  const lista=initG(GG);const c=lista[x.idx];if(c&&c.nome===x.nome&&!c.esito){c.esito='msg inviato';setG(GG,lista)}
+  renderGiroMsg();render();
+}
+function avantiGiroMsg(){const k=prossimoGiroMsg();if(k>=0)inviaGiroMsg(k)}
 // ── INVIO A SEAC (Webservice MagAz WebShop) ───────────
 // Ogni cliente del giorno diventa un ordine Seac (impegno da evadere): una riga per formato con codice articolo e prezzo,
 // più righe di nota con codice "*" per lotto/TMC e dati GDO (massimo 60 caratteri ciascuna).
@@ -3926,6 +4108,10 @@ async function avvia(){
   const nci=noteInCi1();
   const sel=zonaSelvino1();
   const pfp=pagamentoFp1();
+  const cel=cellulariDaNote1();
+  const celx=cellulariEsclusi1();
+  const tok=assegnaToken();
+  setTimeout(()=>{pubblicaClienti();leggiRichieste()},1500);
   const apg=allineaPagamenti();
   const ip2=listinoIper2();
   const alf=listinoAlfi1();
@@ -3933,7 +4119,7 @@ async function avvia(){
   const fx=riempiFissiGiorni();
   buildAna();buildWeekNav();buildDtabs();
   render();
-  if(daBackup||fx||xl46||lt46||xl47||lt47||ct1||pv1||xl47b||lt47b||mar47||xl47e||sco||scr||nc0||ind1||nci||sel||pfp||apg||ip2||alf||rq)sync(); // porta subito al server i dati nuovi
+  if(daBackup||fx||xl46||lt46||xl47||lt47||ct1||pv1||xl47b||lt47b||mar47||xl47e||sco||scr||nc0||ind1||nci||sel||pfp||apg||ip2||alf||cel||celx||tok||rq)sync(); // porta subito al server i dati nuovi
 }
 // ── INIT ──
 let _auth=null;try{_auth=ST.getItem('slv_ord_auth')}catch(e){}

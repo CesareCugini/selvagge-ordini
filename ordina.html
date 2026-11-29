@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Ordina uova · Le Selvagge</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&family=DM+Serif+Display&display=swap" rel="stylesheet">
+<style>
+:root{--cream:#f5f0e8;--tan:#ddd4c0;--bark:#8b6e4e;--moss:#4a6741;--moss-pale:#eef3ec;--earth:#3d2e1e;--rust:#a5401b}
+*{box-sizing:border-box}
+body{margin:0;background:#f0ece3;color:var(--earth);font-family:'DM Sans',system-ui,sans-serif;font-size:16px}
+.top{background:var(--earth);color:var(--cream);padding:16px;text-align:center}
+.top h1{font-family:'DM Serif Display',serif;font-weight:400;font-size:22px;margin:0}
+.top p{margin:4px 0 0;font-size:13px;opacity:.8}
+.box{max-width:480px;margin:16px auto;padding:0 16px}
+.card{background:#fff;border:1px solid var(--tan);border-radius:12px;padding:16px;margin-bottom:14px}
+.ciao{font-size:18px;font-weight:700;margin:0 0 4px}
+.quando{color:var(--bark);font-size:14px;margin:0}
+.riga{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #eee7d8}
+.riga:last-child{border-bottom:none}
+.riga .nm{flex:1}
+.riga .nm b{display:block;font-size:15px}
+.riga .nm small{color:var(--bark);font-size:12px}
+.qt{display:flex;align-items:center;gap:6px}
+.qt button{width:38px;height:38px;border-radius:9px;border:1px solid var(--tan);background:var(--cream);font-size:20px;font-weight:700;color:var(--earth)}
+.qt input{width:56px;height:38px;text-align:center;font-size:17px;font-weight:700;border:1px solid var(--tan);border-radius:9px;font-family:inherit}
+.altri{background:none;border:none;color:var(--moss);font-weight:700;font-size:14px;padding:8px 0;cursor:pointer;font-family:inherit}
+textarea{width:100%;border:1px solid var(--tan);border-radius:9px;padding:10px;font-family:inherit;font-size:15px;resize:vertical}
+.btn{display:block;width:100%;padding:15px;border-radius:11px;border:none;font-size:17px;font-weight:700;font-family:inherit;cursor:pointer}
+.invia{background:var(--moss);color:#fff;margin-bottom:10px}
+.no{background:var(--cream);color:var(--earth);border:1px solid var(--tan)}
+.btn:disabled{opacity:.5}
+.msg{text-align:center;padding:24px 16px}
+.msg .ico{font-size:44px}
+.err{color:var(--rust);font-weight:600;text-align:center;margin:8px 0}
+.nota{font-size:12px;color:var(--bark);text-align:center;margin-top:12px}
+</style>
+</head>
+<body>
+<div class="top"><h1>Le Selvagge</h1><p>Ordine uova</p></div>
+<div class="box" id="app"><div class="card msg">Caricamento…</div></div>
+<script>
+const API='https://selvagge-ordini-clienti.cesare-cugini.workers.dev';
+const NOMI={PLAT30:'plateau da 30 uova',SAC4:'sacchetto da 4 uova',SAC6:'sacchetto da 6 uova',BOX4:'scatola da 4 uova',BOX6:'scatola da 6 uova',BOX10:'scatola da 10 uova',STOF6:'confezione da 6 uova',ALV7:'alveare da 7 uova'};
+const GIORNI=['domenica','lunedì','martedì','mercoledì','giovedì','venerdì','sabato'];
+const P=new URLSearchParams(location.search);const T=P.get('t')||'',D=P.get('d')||'';
+const app=document.getElementById('app');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function dataLunga(d){const x=new Date(d+'T12:00:00');return GIORNI[x.getDay()]+' '+x.getDate()+'/'+(x.getMonth()+1)}
+function messaggio(ico,tit,txt){app.innerHTML=`<div class="card msg"><div class="ico">${ico}</div><p class="ciao">${tit}</p><p class="quando">${txt}</p></div>`}
+let INFO=null;
+async function carica(){
+  try{
+    const r=await fetch(API+'/info?t='+encodeURIComponent(T)+'&d='+encodeURIComponent(D));const j=await r.json();
+    if(!r.ok){messaggio('⚠️','Link non valido',esc(j.errore||'Contatta Le Selvagge.'));return}
+    INFO=j;mostra();
+  }catch(e){messaggio('⚠️','Connessione non riuscita','Controlla la connessione e riapri il link.')}
+}
+function riga(f){return `<div class="riga"><div class="nm"><b>${f}</b><small>${NOMI[f]||''}</small></div>
+  <div class="qt"><button type="button" onclick="cambia('${f}',-1)">−</button><input type="number" inputmode="numeric" min="0" id="q-${f}" value="" placeholder="0"><button type="button" onclick="cambia('${f}',1)">+</button></div></div>`}
+function mostra(){
+  if(!INFO.inTempo){messaggio('⏰','Tempo scaduto','Gli ordini per la consegna di '+dataLunga(INFO.data)+' si ricevono '+esc(INFO.limite)+'.');return}
+  app.innerHTML=`<div class="card"><p class="ciao">Ciao ${esc(INFO.nome)}</p><p class="quando">Consegna di <b>${dataLunga(INFO.data)}</b> · ordina ${esc(INFO.limite)}</p></div>
+   <div class="card">${INFO.tutti.map(riga).join('')}</div>
+   <div class="card"><textarea id="nota" rows="2" maxlength="200" placeholder="Note per noi, facoltative"></textarea></div>
+   <div id="err" class="err"></div>
+   <button class="btn invia" id="b-invia" onclick="invia(false)">Invia ordine</button>
+   <button class="btn no" id="b-no" onclick="invia(true)">Questa volta no, grazie</button>
+   <p class="nota">Riceverai le uova con la consegna di ${dataLunga(INFO.data)}.</p>`;
+}
+function cambia(f,d){const el=document.getElementById('q-'+f);el.value=Math.max(0,(parseInt(el.value)||0)+d)||''}
+async function invia(niente){
+  const formati={};if(!niente)INFO.tutti.forEach(f=>{const el=document.getElementById('q-'+f);const q=el?parseInt(el.value)||0:0;if(q>0)formati[f]=q});
+  const err=document.getElementById('err');err.textContent='';
+  if(!niente&&!Object.keys(formati).length){err.textContent='Indica almeno una quantità, oppure premi "Questa volta no".';return}
+  if(!niente){const riepilogo=Object.entries(formati).map(([f,q])=>q+' × '+f).join('\n');if(!confirm('Confermi l\'ordine?\n\n'+riepilogo))return}
+  document.getElementById('b-invia').disabled=true;document.getElementById('b-no').disabled=true;
+  try{
+    const r=await fetch(API+'/ordine',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({t:T,d:D,formati,niente,nota:(document.getElementById('nota')||{}).value||''})});
+    const j=await r.json();
+    if(!r.ok){err.textContent=j.errore||'Invio non riuscito, riprova.';document.getElementById('b-invia').disabled=false;document.getElementById('b-no').disabled=false;return}
+    if(niente)messaggio('👍','Grazie!','Nessun ordine per '+dataLunga(D)+'. Alla prossima!');
+    else messaggio('✅','Ordine ricevuto',Object.entries(formati).map(([f,q])=>q+' × '+f).join('<br>')+'<br><br>Consegna di '+dataLunga(D)+'. Grazie!');
+  }catch(e){err.textContent='Connessione non riuscita, riprova.';document.getElementById('b-invia').disabled=false;document.getElementById('b-no').disabled=false}
+}
+carica();
+</script>
+</body>
+</html>
