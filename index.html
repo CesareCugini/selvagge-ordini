@@ -238,7 +238,10 @@ table.xt thead th.th-tot{min-width:70px;background:#e8e0d0}
 /* tasto stampa: rosso da stampare, verde già stampato */
 .bprint.da{background:#c0392b;border-color:#c0392b;color:#fff}.bprint.da:hover{background:#a93226}
 .bprint.ok{background:#2e7d32;border-color:#2e7d32;color:#fff}.bprint.ok:hover{background:#256628}
-table.xt thead th.th-co{min-width:52px;background:#e8e0d0}
+table.xt thead th.th-co{min-width:52px;background:#dfe7ef;color:#2f4a63;border-right:3px solid #8b6e4e}
+/* colonna Colli: sfondo azzurrino e bordo spesso a destra, per distinguerla dai formati */
+table.xt td.td-co{background:#eef3f8;border-right:3px solid #8b6e4e}
+table.xt td.td-co .qin{border-color:#9fb3c8}
 table.xt thead th.th-imp{min-width:80px;background:#e8e0d0;text-align:right}
 table.xt thead th.th-pag{min-width:90px}
 table.xt thead th.th-lt{min-width:80px}
@@ -1356,7 +1359,7 @@ function render(){setTimeout(altezzaTitoli,0);mostraNotaAut();
       <td class="td-cl"><label class="selw" style="${tu>0&&!c.nascosto?'':'visibility:hidden'}" title="Seleziona per stampare"><input type="checkbox" class="selc" ${SEL.has(selKey(c))?'checked':''} onchange="toggleSel(this.dataset.n,this.checked)" data-n="${esc(selKey(c))}"></label>${c.split?'':`<span class="drag-h" onpointerdown="iniziaTrascina(event,${idx})" title="Tieni premuto e trascina per spostare il cliente">≡</span>`}${c.split?`<span class="split-nm cl-nm" title="${esc(c.nome)}">↳ ${esc(c.nome)}</span><span class="badge badge-split">altro lotto</span>`:`<span class="cl-nm" title="${esc(c.nome)}">${esc(c.nome)}</span>${waBtn(c.nome)}`}${c.split?'':badges}${c.split||c.fp?'':pinHtml}${ncHtml}${c.split?'':seacBadge(lista,idx)}</td>
       <td class="td-ct">${c.split?'':`<select class="ct-f" onchange="cambiaContatto(this)" onmouseenter="tipNota(this)" onmouseleave="tipNotaOff()" onfocus="tipNotaOff()" data-n="${esc(c.nome)}">${opzContatto(contattoFisso(c.nome))}</select><input class="ct-e ${classeEsito(c.esito)}" list="dl-es" value="${esc(c.esito||'')}" placeholder="esito" title="Esito di questo giorno: ordine, niente, no risp…" onchange="setEsito(${idx},this.value,this)">`}</td>
       ${clienteGdo(c.nome,zonaDiRiga(lista,idx),c)?`<td class="td-n" colspan="2"><input class="nin${c.note_ci?' vv':''}" type="text" value="${esc(c.note_ci||'')}" placeholder="" title="Nota GDO: esce sia sul biglietto sia nel report" onchange="setNoteCi(${idx},this.value);tipNotaOff()" onmouseenter="tipNota(this)" onmouseleave="tipNotaOff()" oninput="tipNotaOff()">${!c.split?`<div class="gdo-box${gdoCompleto(c)?'':' manca'}" onclick="openGdo(${idx})" title="N. ordine, colli, bancali e lotto">${gdoRiassunto(c)||'📦 inserisci dati GDO'}</div>`:''}</td>`:`<td class="td-n"><input class="nin${c.note_ci?' vv':''}" type="text" value="${esc(c.note_ci||'')}" placeholder="—" title="Nota per il centro di imballaggio: esce sul biglietto" onchange="setNoteCi(${idx},this.value);tipNotaOff()" onmouseenter="tipNota(this)" onmouseleave="tipNotaOff()" oninput="tipNotaOff()"></td><td class="td-n"><input class="nin${noteVal?' vv':''}" type="text" value="${noteVal.replace(/"/g,'&quot;')}" placeholder="—" title="Nota per gli autisti: esce nel report" onchange="setNote(${idx},this.value);tipNotaOff()" onmouseenter="tipNota(this)" onmouseleave="tipNotaOff()" oninput="tipNotaOff()"></td>`}
-      <td class="qty-cell"><input class="qin${c.colli?' vv':''}" type="number" min="0" value="${c.colli||''}" title="Colli" onchange="setColli(${idx},this.value,this)" onfocus="this.select()"></td>
+      <td class="qty-cell td-co"><input class="qin${c.colli?' vv':''}" type="number" min="0" value="${c.colli||''}" title="Colli" onchange="setColli(${idx},this.value,this)" onfocus="this.select()"></td>
       ${qcells}
       <td class="td-tot${tu===0?' zero':' pos'}">${tu>0?fmtUova(tu):'—'}</td>
       <td class="td-imp${ti===0?' zero':''}">${c.omaggio?etOm(c):ti>0?'€ '+ti.toFixed(2).replace('.',','):'—'}</td>
@@ -1917,7 +1920,7 @@ function rebuildRbar(){
   aggiornaPulsantiStampa(lista);
   // riga totali confezioni sotto l'intestazione della tabella
   const tr=document.getElementById('tot-row');
-  if(tr)tr.innerHTML=`<td class="tr-l">Totale confezioni</td><td></td><td></td><td></td><td class="tr-q">${visibili.reduce((s,c)=>s+(c.colli||0),0)||'—'}</td>${FORMATI.map(f=>`<td class="tr-q${conf[f]?'':' z'}">${conf[f]||'—'}</td>`).join('')}
+  if(tr)tr.innerHTML=`<td class="tr-l">Totale confezioni</td><td></td><td></td><td></td><td class="tr-q td-co">${visibili.reduce((s,c)=>s+(c.colli||0),0)||'—'}</td>${FORMATI.map(f=>`<td class="tr-q${conf[f]?'':' z'}">${conf[f]||'—'}</td>`).join('')}
     <td class="tr-q">${fmtUova(visibili.reduce((s,c)=>s+totUova(c),0))}</td><td class="tr-q" style="text-align:right;padding-right:10px">${fmtEur(visibili.reduce((s,c)=>s+totImporto(c),0))}</td><td colspan="3"></td>`;
 }
 function totConfezioni(lista){const r={};lista.forEach(c=>Object.entries(c.formati||{}).forEach(([f,q])=>{r[f]=(r[f]||0)+q}));return r}
