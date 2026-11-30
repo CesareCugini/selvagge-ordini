@@ -3706,11 +3706,12 @@ function applicaCorrezioniZone(){
 // ── INIT ──────────────────────────────────────────────
 // ── ORDINI ONLINE DEI CLIENTI (pagina ordina.html + Worker selvagge-ordini-clienti) ──
 const WORKER_CLI='https://selvagge-ordini-clienti.cesare-cugini.workers.dev';
-const ORDINA_URL='https://cesarecugini.github.io/selvagge-ordini/ordina.html';
+const ORDINA_URL='https://ordina.leselvagge.it/';
 // ogni cliente ha un codice personale per il suo link, così nessuno può ordinare a nome di altri
 function nuovoToken(){const a=new Uint8Array(9);crypto.getRandomValues(a);return [...a].map(x=>(x%36).toString(36)).join('')}
 function assegnaToken(){const an=getAnag();let m=false;Object.keys(an).forEach(k=>{if(an[k]&&!an[k].tok){an[k].tok=nuovoToken();m=true}});if(m)setAnag(an);return m}
-function linkOrdine(nome,data){const t=(getAnag()[nome]||{}).tok;return t?ORDINA_URL+'?t='+t+'&d='+data:''}
+// link corto: ?c=codice cliente&d=giorno-mese (l'anno lo ricava la pagina)
+function linkOrdine(nome,data){const t=(getAnag()[nome]||{}).tok;if(!t)return'';const [y,m,d]=data.split('-');return ORDINA_URL+'?c='+t+'&d='+(+d)+'-'+(+m)}
 // formati che il cliente ha ordinato nelle ultime 8 settimane: sono quelli che vede per primi nella pagina
 function formatiSoliti(nome){
   const o=LS.g('slv_ord_v1',{});const lim=isoLoc(new Date(Date.now()-56*864e5));const usati=new Set();
