@@ -483,6 +483,7 @@ tr.intestazione-row:first-child td{border-top:0}
 </style>
 </head>
 <body>
+<div id="banner-versione" style="display:none;position:fixed;top:0;left:0;right:0;z-index:9999;background:#b42318;color:#fff;padding:10px 16px;font-weight:700;text-align:center">È uscita una versione nuova del gestionale: chiudi e riapri l'app per continuare. Le tue modifiche restano salvate su questo dispositivo.</div>
 <div id="login"><div class="lg">
   <h1>Le <b>Selvagge</b></h1><p>Ordini — accesso riservato</p>
   <input type="password" id="lg-pw" placeholder="Password" autocomplete="current-password" onkeydown="if(event.key==='Enter'){event.preventDefault();accedi()}">
@@ -990,7 +991,7 @@ const BASE={"Lunedi": [{"nome": "ALFI S.R.L.", "prov": "AL", "note_conf": "scat"
 // ── STORAGE ───────────────────────────────────────────
 const LS={
   g(k,d=null){try{const v=ST.getItem(k);return v?JSON.parse(v):d}catch{return d}},
-  s(k,v){try{if(k==='slv_ord_v1')segnaSporche(v);ST.setItem(k,JSON.stringify(v));sched()}catch{}}
+  s(k,v){try{if(k==='slv_ord_v1'){idOrdini(v);segnaSporche(v)}if(k==='slv_giri_v1')idGiri(v);ST.setItem(k,JSON.stringify(v));sched()}catch{}}
 };
 // ── DATE E SETTIMANE ─────────────────────────────────
 function isoLoc(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
@@ -1153,8 +1154,9 @@ let st=null,syncing=false;
 // SALVATAGGIO SUL SERVER: ogni 30 minuti se ci sono modifiche, e subito quando l'app viene chiusa o lo schermo si spegne.
 // Le settimane modificate su questo dispositivo e non ancora inviate sono "sporche": nell'unione con il server vince la copia locale,
 // così gli ordini inseriti non vengono sovrascritti da una versione del server più recente ma senza quelle modifiche.
-const ATTESA_INVIO=30*60000,OGNI_LETTURA=5*60000;
-let primaModifica=0,ultimoInvio='',ultimoServer='';
+// invio 2 minuti dopo la prima modifica (o subito con SALVA, chiudendo o cambiando finestra); lettura dal server ogni minuto
+const ATTESA_INVIO=2*60000,OGNI_LETTURA=60000;
+let primaModifica=0;
 function getSporche(){try{return JSON.parse(ST.getItem('slv_sporche')||'{}')}catch{return{}}}
 // si segna ogni singolo giorno modificato (più la nota per gli autisti e i fissi), non la settimana intera:
 // se due dispositivi toccano giorni diversi della stessa settimana, nessuno cancella il lavoro dell'altro
@@ -1173,7 +1175,7 @@ function salvaInAttesa(){if(st){clearTimeout(st);st=null;sync()}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')salvaInAttesa();else if(AVVIATA)leggiServer()});
 window.addEventListener('pagehide',salvaInAttesa);
 // lettura dal server, gratuita entro 100.000 al giorno: ogni 5 minuti e quando si riapre l'app, per vedere gli ordini inseriti dagli altri
-async function leggiServer(){if(syncing||document.visibilityState==='hidden')return;const prima=statoLocale();let ok=false;try{await pullMerge();ok=true;dot(st?'attesa':'ok')}catch{dot('err')}if(statoLocale()!==prima)aggiornaVista();if(ok)leggiRichieste()}
+async function leggiServer(){if(syncing||VERSIONE_VECCHIA||document.visibilityState==='hidden')return;const prima=statoLocale();let ok=false;try{await pullMerge();ok=true;dot(st||inSospeso()?'attesa':'ok')}catch{dot('err')}if(statoLocale()!==prima)aggiornaVista();if(ok)leggiRichieste()}
 setInterval(()=>{if(AVVIATA)leggiServer()},OGNI_LETTURA);
 // per ogni settimana tiene la versione modificata più di recente (locale o server)
 function mergeOrd(srv,loc){
@@ -1188,17 +1190,132 @@ function mergeOrd(srv,loc){
 }
 const TS_KEYS=[['giri','slv_giri_v1','slv_giri_ts'],['prom','slv_prom_v1','slv_prom_ts'],['anag','slv_anag_v1','slv_anag_ts'],['listini','slv_listini_v1','slv_listini_ts'],['lotti','slv_lotti_v1','slv_lotti_ts'],['tempi','slv_tempi_v1','slv_tempi_ts'],['seac','slv_seac_v1','slv_seac_ts']];
 function statoLocale(){return ['slv_ord_v1','slv_giri_v1','slv_prom_v1','slv_anag_v1','slv_listini_v1','slv_lotti_v1','slv_tempi_v1'].map(k=>ST.getItem(k)||'').join('|')}
-async function pullMerge(){
+// ── SINCRONIZZAZIONE A TRE VIE ──────────────────────────
+// Ogni dispositivo ricorda l'ultima versione letta dal server (la "base"). Quando si sincronizza confronta
+// base, dati suoi e dati del server, campo per campo: tiene le modifiche di tutti e, solo se due persone
+// cambiano proprio lo stesso campo, vince l'ultima. Le righe degli ordini e dei giri hanno un codice fisso (id),
+// così ogni riga si unisce da sola anche se nel frattempo altri hanno aggiunto, tolto o spostato righe.
+const APP_VER=20261205;
+const CHIAVI_STATO=[['ord','slv_ord_v1',null],['giri','slv_giri_v1','slv_giri_ts'],['prom','slv_prom_v1','slv_prom_ts'],['anag','slv_anag_v1','slv_anag_ts'],['listini','slv_listini_v1','slv_listini_ts'],['lotti','slv_lotti_v1','slv_lotti_ts'],['tempi','slv_tempi_v1','slv_tempi_ts'],['seac','slv_seac_v1','slv_seac_ts']];
+function eqv(a,b){
+  if(a===b)return true;
+  if(a==null||b==null)return a==null&&b==null;
+  if(typeof a!=='object'||typeof b!=='object')return false;
+  const aa=Array.isArray(a);if(aa!==Array.isArray(b))return false;
+  if(aa){if(a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(!eqv(a[i],b[i]))return false;return true}
+  const ka=Object.keys(a);if(ka.length!==Object.keys(b).length)return false;
+  for(const k of ka){if(!Object.prototype.hasOwnProperty.call(b,k)||!eqv(a[k],b[k]))return false}
+  return true;
+}
+function hashId(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return(h>>>0).toString(36)}
+// codice fisso delle righe: chi non ce l'ha lo riceve dal giorno, dal nome e da quante righe uguali lo precedono,
+// così due dispositivi danno lo stesso codice alla stessa riga
+function idLista(lista,pre){
+  if(!Array.isArray(lista))return;
+  const usati=new Set(),occ={},manca=[];
+  lista.forEach((r,i)=>{if(!r||typeof r!=='object')return;const k=(r.intestazione?'#':'')+(r.nome||'');const n=occ[k]=(occ[k]===undefined?0:occ[k]+1);
+    if(r.id&&!usati.has(r.id))usati.add(r.id);else manca.push([r,k,n])});
+  manca.forEach(([r,k,n])=>{let j=0,id='r'+hashId(pre+'|'+k+'|'+n);while(usati.has(id))id='r'+hashId(pre+'|'+k+'|'+n+'|'+(++j));r.id=id;usati.add(id)});
+}
+function idOrdini(o){if(o&&typeof o==='object')Object.keys(o).forEach(w=>{const s=o[w];if(s&&typeof s==='object')GIORNI.forEach(g=>idLista(s[g],w+'|'+g))})}
+function idGiri(t){if(t&&typeof t==='object')GIORNI.forEach(g=>idLista(t[g],'giro|'+g))}
+const conId=a=>Array.isArray(a)&&a.every(x=>x&&typeof x==='object'&&!Array.isArray(x)&&x.id!=null);
+const isObj=x=>x&&typeof x==='object'&&!Array.isArray(x);
+const prim=x=>x===null||typeof x!=='object';
+// unione a tre vie: b = base comune, l = dati di questo dispositivo, s = dati del server
+function merge3(b,l,s){
+  if(eqv(l,s))return l;
+  if(l===undefined)return s;if(s===undefined)return l;
+  if(eqv(l,b))return s;
+  if(eqv(s,b))return l;
+  if(isObj(l)&&isObj(s)){
+    const bb=isObj(b)?b:{},o={};
+    const chiavi=[...Object.keys(s),...Object.keys(l).filter(k=>!(k in s))];
+    chiavi.forEach(k=>{
+      const inL=k in l,inS=k in s,inB=k in bb;
+      if(inL&&inS){
+        if((k==='_ts'||k.endsWith('_ts'))&&typeof l[k]==='number'&&typeof s[k]==='number'){o[k]=Math.max(l[k],s[k]);return}
+        o[k]=merge3(inB?bb[k]:undefined,l[k],s[k]);return}
+      if(inS){if(inB&&eqv(s[k],bb[k]))return;o[k]=s[k];return}   // tolto qui: resta tolto, salvo che il server l'abbia cambiato
+      if(inL){if(inB&&eqv(l[k],bb[k]))return;o[k]=l[k]}           // tolto sul server: resta tolto, salvo che qui sia cambiato
+    });
+    return o;
+  }
+  if(conId(l)&&conId(s))return mergeLista(conId(b)?b:[],l,s);
+  if(Array.isArray(l)&&Array.isArray(s)&&l.every(prim)&&s.every(prim)){
+    const bb=Array.isArray(b)?b:[];const tolti=new Set([...bb.filter(x=>!l.includes(x)),...bb.filter(x=>!s.includes(x))]);
+    const out=[];[...s,...l].forEach(x=>{if(!tolti.has(x)&&!out.includes(x))out.push(x)});return out;
+  }
+  return l; // stesso dato cambiato in due modi diversi: vince quello appena scritto qui
+}
+function mergeLista(b,l,s){
+  const B=new Map(b.map(x=>[x.id,x])),L=new Map(l.map(x=>[x.id,x])),S=new Map(s.map(x=>[x.id,x]));
+  const ord=(a,M)=>a.map(x=>x.id).filter(id=>M.has(id));
+  const locSpost=!eqv(ord(l,B),ord(b,L)),srvSpost=!eqv(ord(s,B),ord(b,S));
+  const [prima,seconda]=(locSpost&&!srvSpost)?[l,s]:[s,l];
+  const valore=id=>{
+    const inL=L.has(id),inS=S.has(id),inB=B.has(id);
+    if(inL&&inS)return merge3(inB?B.get(id):undefined,L.get(id),S.get(id));
+    if(inL)return(inB&&eqv(L.get(id),B.get(id)))?null:L.get(id);
+    return(inB&&eqv(S.get(id),B.get(id)))?null:S.get(id);
+  };
+  const out=[],messi=new Set();
+  prima.forEach(x=>{const v=valore(x.id);messi.add(x.id);if(v)out.push(v)});
+  seconda.forEach((x,i)=>{if(messi.has(x.id))return;messi.add(x.id);const v=valore(x.id);if(!v)return;
+    // la riga nuova va subito dopo la riga che la precedeva
+    let pos=0;for(let j=i-1;j>=0;j--){const k=out.findIndex(y=>y.id===seconda[j].id);if(k>=0){pos=k+1;break}}
+    out.splice(pos,0,v)});
+  return out;
+}
+function statoObj(){
+  const o={};CHIAVI_STATO.forEach(([k,key,tsk])=>{o[k]=LS.g(key,null);if(tsk)o[k+'_ts']=+(ST.getItem(tsk)||0)});
+  if(!o.ord)o.ord={};idOrdini(o.ord);idGiri(o.giri);o._appver=APP_VER;return o;
+}
+function preparaServer(d){if(d){if(d.ord)idOrdini(d.ord);idGiri(d.giri)}return d}
+function scriviStato(M){
+  CHIAVI_STATO.forEach(([k,key,tsk])=>{if(M[k]==null)return;ST.setItem(key,JSON.stringify(M[k]));if(tsk&&M[k+'_ts'])ST.setItem(tsk,String(M[k+'_ts']))});
+}
+function leggiBase(){try{const t=ST.getItem('slv_base_v1');return t?preparaServer(JSON.parse(t)):null}catch{return null}}
+function salvaBase(S){try{ST.setItem('slv_base_v1',JSON.stringify(S))}catch{}}
+// per le app che usano ancora il sistema vecchio: ciò che cambia riceve un orario nuovo
+function sistemaTs(M,S){
+  const ora=Date.now();
+  Object.keys(M.ord||{}).forEach(w=>{if(!eqv(M.ord[w],(S.ord||{})[w]))M.ord[w]._ts=Math.max(ora,(M.ord[w]||{})._ts||0)});
+  CHIAVI_STATO.forEach(([k,,tsk])=>{if(tsk&&M[k]!=null&&!eqv(M[k],S[k]))M[k+'_ts']=Math.max(ora,M[k+'_ts']||0)});
+  M._appver=Math.max(APP_VER,S._appver||0);
+}
+// la prima volta con il sistema nuovo, senza base: si usa il metodo vecchio
+function primaUnione(S,L){
+  const M={...L};M.ord=mergeOrd(S.ord||{},L.ord||{});
+  TS_KEYS.forEach(([k])=>{if(S[k]!=null&&(S[k+'_ts']||0)>(L[k+'_ts']||0)){M[k]=S[k];M[k+'_ts']=S[k+'_ts']}});
+  return M;
+}
+let VERSIONE_VECCHIA=false;
+function controllaVersione(S){
+  if((S._appver||0)<=APP_VER)return false;
+  VERSIONE_VECCHIA=true;
+  const b=document.getElementById('banner-versione');if(b)b.style.display='block';
+  const a=document.activeElement;if(!(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName))&&!document.querySelector('.moverlay.open'))location.reload();
+  return true;
+}
+async function leggiDalServer(){
   const r=await fetch(WORKER+'/'+SYNC_KEY,{headers:{'X-Auth-Token':SYNC_TOKEN},cache:'no-store'});
   if(r.status===401)throw new Error('token');
-  if(!r.ok)return;
-  const txt=await r.text();ultimoServer=txt;const d=txt?JSON.parse(txt):null;if(!d)return;
-  if(d.ord)ST.setItem('slv_ord_v1',JSON.stringify(mergeOrd(d.ord,LS.g('slv_ord_v1',{}))));
-  TS_KEYS.forEach(([k,key,tsk])=>{
-    if(d[k]&&(d[k+'_ts']||0)>+(ST.getItem(tsk)||0)){ST.setItem(key,JSON.stringify(d[k]));ST.setItem(tsk,String(d[k+'_ts']))}
-  });
-  if(d.lotti&&d.lotti.length&&!getLotti().length)ST.setItem('slv_lotti_v1',JSON.stringify(d.lotti));
+  if(!r.ok)throw new Error('rete');
+  const txt=await r.text();return preparaServer(txt?JSON.parse(txt):null);
 }
+// legge il server e unisce: i dati di questo dispositivo diventano base + modifiche di tutti
+async function pullMerge(){
+  const S=await leggiDalServer();
+  if(!S||!Object.keys(S).length)return {}; // server ancora vuoto: si manderanno i dati di questo dispositivo
+  if(controllaVersione(S))return null;
+  const L=statoObj();const B=leggiBase();
+  const M=B?merge3(B,L,S):primaUnione(S,L);
+  sistemaTs(M,S);scriviStato(M);salvaBase(S);
+  return S;
+}
+// ci sono modifiche di questo dispositivo non ancora sul server?
+function inSospeso(){const B=leggiBase();if(!B)return true;const L=statoObj();return CHIAVI_STATO.some(([k])=>!eqv(L[k],B[k]))}
 function aggiornaVista(){
   const a=document.activeElement;
   if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT'))return; // non disturbare chi sta scrivendo
@@ -1206,26 +1323,34 @@ function aggiornaVista(){
   if(PAGE==='ordini'){buildDtabs();render()}else if(PAGE==='weekly')renderWeekly();else if(PAGE==='dash')renderDash();else if(PAGE==='lotti')renderLotti();else if(PAGE==='clienti')renderClienti();
 }
 async function sync(){
-  if(syncing){sched();return}syncing=true;clearTimeout(st);st=null;primaModifica=0;dot('saving');let inviato=false;
+  if(syncing){sched();return}
+  if(VERSIONE_VECCHIA)return;
+  syncing=true;clearTimeout(st);st=null;primaModifica=0;dot('saving');let ok=false;
   try{
     const prima=statoLocale();
-    await pullMerge();
-    riempiFissiGiorni();
-    const body={ord:LS.g('slv_ord_v1',{}),lotti:getLotti()};
-    TS_KEYS.forEach(([k,key,tsk])=>{body[k]=LS.g(key,null);body[k+'_ts']=+(ST.getItem(tsk)||0)});
-    const testo=JSON.stringify(body);const spInvio=getSporche();
-    // se il server ha già esattamente questi dati non si rimanda nulla: ogni invio consuma il limite giornaliero di Cloudflare
-    if(testo===ultimoServer||testo===ultimoInvio){dot('ok');inviato=true}
-    else{
-      const r=await fetch(WORKER+'/'+SYNC_KEY,{method:'PUT',headers:{'Content-Type':'application/json','X-Auth-Token':SYNC_TOKEN},body:testo});
-      if(r.ok){ultimoInvio=testo;ultimoServer=testo;inviato=true}
-      dot(r.ok?'ok':'err');
+    let S=await pullMerge();
+    if(S){
+      riempiFissiGiorni();clearTimeout(st);st=null;
+      for(let giro=0;giro<3;giro++){
+        const M=statoObj();
+        if(CHIAVI_STATO.every(([k])=>eqv(M[k],S[k]))){ok=true;break}
+        const r=await fetch(WORKER+'/'+SYNC_KEY,{method:'PUT',headers:{'Content-Type':'application/json','X-Auth-Token':SYNC_TOKEN},body:JSON.stringify(M)});
+        if(!r.ok)break;
+        // controllo dopo qualche secondo: il server ha ancora i nostri dati, o nel frattempo ha scritto anche qualcun altro?
+        await new Promise(r=>setTimeout(r,4000));
+        const S2=await leggiDalServer();
+        if(S2&&CHIAVI_STATO.every(([k])=>eqv(S2[k],M[k]))){salvaBase(S2);ok=true;break}
+        if(!S2||CHIAVI_STATO.every(([k])=>eqv(S2[k],S[k]))){ok=true;break} // non ancora visibile: la base resta quella vecchia e il prossimo giro lo rimanda
+        // un altro dispositivo ha scritto insieme a noi: si unisce di nuovo con i suoi dati e si rimanda
+        const L2=statoObj();const M2=merge3(S,L2,S2);sistemaTs(M2,S2);scriviStato(M2);salvaBase(S2);S=S2;
+      }
     }
-    // le settimane inviate non sono più sporche, salvo quelle modificate di nuovo durante l'invio
-    if(inviato){const o=LS.g('slv_ord_v1',{}),sp=getSporche();Object.keys(spInvio).forEach(w=>{Object.keys(spInvio[w]||{}).forEach(g=>{if(sp[w]&&sp[w][g]===spInvio[w][g])delete sp[w][g]});if(sp[w]&&!Object.keys(sp[w]).length)delete sp[w]});ST.setItem('slv_sporche',JSON.stringify(sp))}
+    if(ok)ST.setItem('slv_sporche','{}');
     if(statoLocale()!==prima)aggiornaVista();
-  }catch{dot('err')}
-  syncing=false;if(st)dot('attesa');
+  }catch(e){}
+  syncing=false;
+  if(VERSIONE_VECCHIA)return;
+  if(ok&&!inSospeso())dot('ok');else{dot(ok?'attesa':'err');if(!st)st=setTimeout(sync,ok?ATTESA_INVIO:60000)}
 }
 async function pull(){
   dot('saving');
@@ -1407,9 +1532,9 @@ function setQ(idx,f,val,el){
   // il lotto NON si assegna scrivendo le quantità: si sceglie solo a mano
   let nuovoLotto=null;
   c.stampato=false;setG(GG,lista);
-  // blocco: un lotto non può dare più uova di quelle che ha; se non basta, l'ordine si divide sui lotti successivi
+  // se il lotto della riga non basta più si avvisa soltanto: il lotto non si cambia e non si divide da solo
   if(c.lotto&&totUova(c)>prima){const l=statoLotti().find(x=>x.id===c.lotto);
-    if(l&&l.rem<0){const ris=distribuisciRiga(lista,c);buildDtabs();render();avvisoDivisione(c.nome,l,ris);return}}
+    if(l&&l.rem<0)avviso('Il lotto '+l.nome+(l.scadenza?' · lotto/TMC: '+fmtDM(l.scadenza):'')+' non ha abbastanza uova per l\'ordine di '+c.nome+': mancano '+fmtU(-l.rem)+' uova.\n\nScegli a mano un altro lotto dal menu della riga, oppure dividi l\'ordine con il tasto ⑂ e scegli il lotto della nuova riga.')}
   buildDtabs();rebuildRbar();renderLottiStrip();
   // aggiorna le celle della riga senza ridisegnare la tabella (così non si perde il punto di scrittura)
   const tr=el&&el.closest('tr');
@@ -1520,26 +1645,6 @@ function applicaPrivati1(){
   const t2=getTpl();t2._fatte=(t2._fatte||[]).concat('privati1');setTpl(t2);
   return true;
 }
-// controllo all'avvio: se un lotto aperto risulta con più uova usate che entrate, gli ordini non ancora stampati
-// e non scelti a mano passano a un altro lotto che ha posto, partendo dagli ultimi giorni; se non c'è posto restano senza lotto
-function riequilibraLotti(){
-  const st=statoLotti();const neg=st.filter(l=>!l.chiuso&&l.rem<0);if(!neg.length)return false;
-  const rem={};st.forEach(l=>rem[l.id]=l.rem);
-  const aperti=lottiAperti();const a=LS.g('slv_ord_v1',{});let mod=false;
-  neg.forEach(l=>{
-    const righe=[];
-    Object.keys(a).filter(w=>w>=SETT_OGGI).forEach(w=>GIORNI.forEach(g=>(a[w][g]||[]).forEach(r=>{
-      if(!r.intestazione&&r.lotto===l.id&&!r.stampato&&!r.lotto_man&&totUova(r)>0)righe.push({r,w,d:dataDi(w,g)})})));
-    righe.sort((x,y)=>x.d<y.d?1:-1);
-    for(const {r,w,d} of righe){
-      if(rem[l.id]>=0)break;const tu=totUova(r);
-      const alt=aperti.find(x=>x.id!==l.id&&rem[x.id]>=tu&&(!x.data||x.data<=d));
-      r.lotto=alt?alt.id:'';if(alt)rem[alt.id]-=tu;rem[l.id]+=tu;a[w]._ts=Date.now();mod=true;
-    }
-  });
-  if(mod)LS.s('slv_ord_v1',a);
-  return mod;
-}
 // documento: "SCONTRINO" diventa "SCO", come per gli altri clienti
 // nuova zona SELVINO nel giovedì: nel giro fisso e nei giovedì delle settimane già aperte, prima dei fuori programma
 function zonaSelvino1(){
@@ -1614,9 +1719,100 @@ function listinoAlfi1(){
   const t2=getTpl();t2._fatte=(t2._fatte||[]).concat('alfi1');setTpl(t2);
   return true;
 }
+// seconda risposta di Manuela (03/12/2026, file "Differenze clienti gestionale - Seac"):
+// codici Seac dei clienti non collegati, nomi corretti come in Seac, privati sul cliente generico
+function seacManuela2(){
+  const t=getTpl();if((t._fatte||[]).includes('seacmanu2'))return false;
+  const an=getAnag();
+  const lega=(n,d)=>{if(!an[n])return;an[n].seac={...(an[n].seac||{}),piva:'',cf:'',cod:'',...d}};
+  const piva={'GAUDIO':'03407230980','GASTRONOMIA ALEXANDRA - 900043':'02994960983','ANDREA MAINARDI':'03645080981','PRIVATO 3B METEO - PONTE SAN PIETRO':'04193510163',
+    'ROSSI CHERUBINO di Rossi Patrizia &C. snc':'02184900161','GABELLINI ENRICA &CELETTI DANIELE snc':'02477300400','OROCARNI BERGAMO SRL':'04784040166',
+    'MACELLERIA SAVOLDELLI - ZACHI':'03623830167','CENTRO CARNI DEI COLLI STORICI di CASTRINI ANDREA & C.':'01962150981'};
+  Object.entries(piva).forEach(([n,v])=>lega(n,{piva:v}));
+  const cod={'RBT ESPOSITORI SRL':'900000','ROSSI':'17','PRIVATO PAOLO GARIBOLDI - ENIGM SRL':'900001','PAOLA BIANCHI FARMACIA GAVARNO':'900000',
+    'PRIVATO ALESSANDRO ANGELONE - MILANO':'900001','PRIVATO CHIARA LICINI':'900000','PRIVATO COMINI MONICA PONTERANICA':'900000',
+    'PRIVATO HAYDEE REQUENA PEDRENGO 366/1748721':'900000','PRIVATO MAURIZIO MARCHI - LENNA':'900000','PRIVATO LUIGI CAIULO - DESENZANO':'900001',
+    'PRIVATO NICOLO BLINI (MARCO PESSINA) PRIVATO TREVIGLIO':'900000','PRIVATO MICHAEL LICINI BG - 347/0749210':'900000',
+    'PRIVATO SARA MAZZOLENI PETOSINO349/3140370':'900000','PRIVATO SUSANNA SILIPIGNI - MILANO':'900001','PRIVATO CINZIA TORRE BOLDONE':'900000',
+    'PRIVATO CINZIA WERNER ZUCCHELLI - SAN LORENZO':'900000','PRIVATO FRANCESCA DI CARPENEDOLO':'900001','PRIVATO FRANCESCA SETTESOLDI':'900001',
+    'PRIVATO IVANA OTTONELLO - 388/1911801':'900000','PRIVATO PAOLA DALZANO - CURNO':'900000',"PRIVATO CARROZZERIA GRANELLI (D'ANGELO)":'900000',
+    'PRIVATO SILVANA COLOSIO':'900001','PRIVATO SIRONI CLAUDIO':'900000','PRIVATO MARISOL - CI PROFUMIAMO':'900000'};
+  Object.entries(cod).forEach(([n,v])=>lega(n,{cod:v}));
+  // Gastronomia Alexandra ora sempre con fattura; 3B Meteo Ponte San Pietro è una destinazione di 3BMETEO
+  if(an['GASTRONOMIA ALEXANDRA - 900043'])an['GASTRONOMIA ALEXANDRA - 900043'].documento='FT';
+  const tre=an['3B METEO - PONTE SAN PIETRO'],trp=an['PRIVATO 3B METEO - PONTE SAN PIETRO'];
+  if(tre&&trp){['pagamento','documento','listino'].forEach(k=>{if(tre[k])trp[k]=tre[k];else delete trp[k]})}
+  // pagamento come in Seac; Marisol: il listino 06 non serve più
+  if(an['PRIVATO ANDREA RICCADONNA - MILANO'])an['PRIVATO ANDREA RICCADONNA - MILANO'].pagamento='contanti/POS';
+  if(an['PRIVATO SIRONI CLAUDIO'])an['PRIVATO SIRONI CLAUDIO'].pagamento='contanti/POS';
+  if(an['PRIVATO MARISOL - CI PROFUMIAMO'])an['PRIVATO MARISOL - CI PROFUMIAMO'].listino='L09';
+  setAnag(an);
+  // nomi corretti come in Seac (anche negli ordini passati e nei giri)
+  [["OL BOTIGHI' DI CASAI EWA","OL BOTIGHI' DI CASALI EWA"],['BENEVENUTI SNC DI BENVENUTI DANIELE','BENVENUTI SNC DI BENVENUTI DANIELE'],
+   ['CLAUDINE GIAMPICCOLI','CLAUDINE GIAMPICCIOLI'],['RADICI BERNADETTE','RADICI BERNARDETTE'],['LE POLVERI - VIA AUSONIO','LEPOLVERI - VIA AUSONIO'],
+   ['YUO REBORN ASD','YOUREBORN ASD'],['3B METEO - BERGAMO','3BMETEO - BERGAMO'],['G&G DI GRIS MARCELLO','G&G DI GRIGIS MARCELLO'],
+   ['3B METEO - PONTE SAN PIETRO','3BMETEO - PONTE SAN PIETRO'],['PRIVATO 3B METEO - PONTE SAN PIETRO','PRIVATO 3BMETEO - PONTE SAN PIETRO'],
+   ['TERROIR MILANO SRL','TERROIR MILANO SRLS'],['LANZANI ALESSANDRO 6C SNC','LANZANI ALESSANDRO & C. SAS'],
+   ["DEVE SRL - RISTORANTE DELL'ANGOLO","DEVE SRLS - RISTORANTE DELL'ANGOLO"]].forEach(([da,a])=>{
+    const A=getAnag();if(!A[da]||A[a])return;
+    rinominaCliente(da,a);const B=getAnag();B[a]=B[da];delete B[da];setAnag(B);
+  });
+  // ordini col vecchio nome "900014 PRIVATO SILVANA COLOSIO", che non è in anagrafica
+  rinominaCliente('900014 PRIVATO SILVANA COLOSIO','PRIVATO SILVANA COLOSIO');
+  const t2=getTpl();t2._fatte=(t2._fatte||[]).concat('seacmanu2');setTpl(t2);pubblicaClienti();return true;
+}
+// doppioni eliminati (lo storico passa al cliente che resta) e listino 06 eliminato (03/12/2026)
+function doppioniListino06(){
+  const t=getTpl();if((t._fatte||[]).includes('dopl06'))return false;
+  const vuota=x=>!Object.values(x.formati||{}).some(q=>+q)&&!x.esito&&!x.nascosto;
+  [['PRIVATO 3BMETEO - PONTE SAN PIETRO','3BMETEO - PONTE SAN PIETRO'],['ROSSI','ROSSI MARCO']].forEach(([dop,resta])=>{
+    const an=getAnag();if(!an[dop]||!an[resta])return;
+    rinominaCliente(dop,resta);
+    // nei giri e nelle settimane da questa in poi non restano due righe vuote dello stesso cliente
+    const tg=getTpl();GIORNI.forEach(g=>{let visto=false;tg[g]=(tg[g]||[]).filter(x=>{if(x.intestazione||x.nome!==resta)return true;if(visto)return false;visto=true;return true})});setTpl(tg);
+    const o=LS.g('slv_ord_v1',{}),da=lunediDi(new Date());
+    Object.keys(o).filter(w=>w>=da).forEach(w=>{let mod=false;GIORNI.forEach(g=>{const l=o[w][g];if(!l)return;const rr=l.filter(x=>!x.intestazione&&x.nome===resta);
+      if(rr.length>1){const togli=rr.filter(vuota).slice(0,rr.length-1);if(togli.length){o[w][g]=l.filter(x=>!togli.includes(x));mod=true}}});if(mod)o[w]._ts=Date.now()});
+    LS.s('slv_ord_v1',o);
+    const an2=getAnag();delete an2[dop];setAnag(an2);
+  });
+  // listino 06: Principe di Savoia al listino 12, EVOCA - ENOEL al predefinito 01, i privati al 09 · Privati Bergamo
+  const L=getListini();
+  if(L.some(l=>l.id==='L06')){
+    const an=getAnag();
+    Object.entries(an).forEach(([n,a])=>{if(a.listino!=='L06')return;
+      if(n==='PRINCIPE DI SAVOIA')a.listino='L12';else if(n==='EVOCA - ENOEL')a.listino='';else a.listino='L09'});
+    setAnag(an);setListini(L.filter(l=>l.id!=='L06'));
+  }
+  const t2=getTpl();t2._fatte=(t2._fatte||[]).concat('dopl06');setTpl(t2);pubblicaClienti();return true;
+}
+// giro del venerdì: si rimette l'ordine scelto da Marina il 27/11, perso per le sovrascritture (05/12/2026)
+function giroVenerdiMarina1(){
+  const t=getTpl();if((t._fatte||[]).includes('girove1'))return false;
+  const sposta=(l,chi,dopo)=>{
+    if(!Array.isArray(l))return;
+    const k=l.findIndex(c=>!c.intestazione&&!c.fp&&!c.split&&c.nome===chi);const d0=l.findIndex(c=>!c.intestazione&&!c.fp&&!c.split&&c.nome===dopo);
+    if(k<0||d0<0)return;
+    let fine=k+1;while(fine<l.length&&l[fine].split&&l[fine].nome===chi)fine++;
+    const blocco=l.splice(k,fine-k);
+    let pos=l.findIndex(c=>!c.intestazione&&!c.fp&&!c.split&&c.nome===dopo)+1;
+    while(pos<l.length&&l[pos].split&&l[pos].nome===dopo)pos++;
+    l.splice(pos,0,...blocco);
+  };
+  const mosse=[['RISTORANTE AL PONTE S.N.C.','LA BOTTEGA DELLE CARNI DI GIO'],["SHOPSI' - ALBINO",'LA ROSTICCERIA DI BELOTTI MIRCO'],
+    ['SEMMI SRL - U2 CENE',"SHOPSI' - ALBINO"],['ANTICA MACELLERIA BOSIO DI BOSIO FABIO S','SEMMI SRL - U2 CENE'],
+    ['PRIVATO CINZIA WERNER ZUCCHELLI - SAN LORENZO','MACELLERIA SAVOLDELLI - ZACHI'],['TRISA RISTORANTE','HOTEL RISTORANTE MIRANDA'],
+    ['F.LLI REBUFFINI SRL','LOCANDA DEL BOSCAIOLO']];
+  const tg=getTpl();mosse.forEach(([a,b])=>sposta(tg.Venerdi,a,b));tg._fatte=(tg._fatte||[]).concat('girove1');setTpl(tg);
+  // anche nei venerdì delle settimane prossime già aperte
+  const o=LS.g('slv_ord_v1',{}),da=lunediDi(new Date());let mod=false;
+  Object.keys(o).filter(w=>w>da).forEach(w=>{const l=o[w]&&o[w].Venerdi;if(!l)return;mosse.forEach(([a,b])=>sposta(l,a,b));o[w]._ts=Date.now();mod=true});
+  if(mod)LS.s('slv_ord_v1',o);
+  return true;
+}
 // ripristino degli ordini persi il 01/12/2026: martedì 1/12 dal backup del 01/12 ore 13:29 (uguale a quello del 30/11);
 // mercoledì 2/12 non ha perso nulla: OROCARNI BERGAMO SRL è stato spostato al giovedì
-const RIPRISTINO_0112={"Martedi":[{"intestazione":true,"nome":"BERGAMO (BASSA BERGAMASCA)"},{"nome":"XENIA SPA - AROMA","prov":"BG","note_conf":"","note_ord":"N. ORDINE: PO019720","formati":{"PLAT30":4},"lotto":"l1795853909080","stampato":true,"fp":true,"pagamento":"RiBa 30 giorni","zona_cons":"BERGAMO","esito":"ordine","lotto_man":true},{"nome":"COCO' SAS DI PASTA GIUSEPPE","prov":"BG","note_conf":"","note_ci":"SCADENZA SU SCATOLE","formati":{"BOX6":180},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"RiBa 30 giorni","esito":"ordine","colli":6,"lotto_man":true},{"nome":"LIBRERIA TERZO MONDO","prov":"BG","note_conf":"","note_ci":"STOP SCRIVE LUI X RIPARTENZA","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico vista fattura"},{"nome":"MACELLERIA MARCHESI SNC","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":10},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"AMANDLA COOPERATIVA","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":56},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"IL SOLE E TERRA SOC. COOPERATIVA","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":45,"BOX6":120,"BOX10":72},"lotto":"l1795766547939","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico 30 giorni","esito":"ordine","colli":9,"lotto_man":true},{"nome":"GINGER SNC","prov":"BG","note_conf":"","note_ci":"","formati":{"PLAT30":2},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"MACELLERIA GASTRONOMIA CARMINATI","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":4,"BOX6":6},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"TENNIS DI LEONARDO MORA E C. SAS","prov":"BG","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico vista fattura","esito":"no risp."},{"nome":"GALLO DYLAN","prov":"BG","note_conf":"","note_ord":"","formati":{"PLAT30":2,"BOX10":4},"lotto":"l1795853909080","stampato":true,"fp":true,"pagamento":"contanti/POS","zona_cons":"BERGAMO","esito":"ordine","lotto_man":true},{"nome":"900052 FRUTT'OSIO - MONDOFRUTTA","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":12},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"VALIETTI ELENA MARIA","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":15},"lotto":"l1795766547939","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"IL GIOPPINO SRL","prov":"BG","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS","esito":"niente"},{"nome":"L'ORTO DI GERY","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":20},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"PRIMIZIE DELIZIE SENZA GLUTINE SRL - SCARDINO CRISTOFERO","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":15},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"PRIVATO MICHAEL LICINI BG - 347/0749210","prov":"BG","note_conf":"","note_ord":"","formati":{"PLAT30":4},"lotto":"l1795853909080","stampato":true,"fp":true,"pagamento":"contanti","zona_cons":"BERGAMO","esito":"ordine","lotto_man":true},{"nome":"MINETTI 1980 SRL","prov":"BG","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico 30 giorni"},{"nome":"ORTOFRUTTA ROSBUCO DI E. & D. SNC","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":15},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"MACELLERIA UNDICI DI PIANTONI LUCA","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":20},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"ALIMENTARI ARCENE","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":10,"BOX6":14,"BOX10":5},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"ANNALISA BUGINI - LA BAITA DI TRANQUILLO","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":3,"BOX6":6,"BOX10":1},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"VENDERBE SRL","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":60},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"CUORDIFRUTTA DI FACCHINETTI SARA","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":8,"BOX6":24},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"L'ORTO DI JACK","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":40},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"PRIVATO OSCAR MAGNI","prov":"","note_conf":"","note_ord":"","formati":{"PLAT30":2},"lotto":"l1795853909080","stampato":true,"fp":true,"pagamento":"contanti/POS","zona_cons":"BERGAMO","esito":"ordine","lotto_man":true},{"nome":"PRIVATO NICOLO BLINI (MARCO PESSINA) PRIVATO TREVIGLIO","prov":"","note_conf":"","note_ci":"MARTEDI' 01/12 SI","formati":{"BOX10":6},"lotto":"l1795766547939","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"WORLDTASTE1956SRL","prov":"MI","note_conf":"","note_ci":"","formati":{"BOX6":6},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"WORLDTASTE1956SRL SPEDIZIONI","prov":"MI","note_conf":"","note_ci":"","formati":{"BOX6":12},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"KUCCAGNA SRL","prov":"AL","note_conf":"","note_ci":"","formati":{"BOX4":4,"BOX6":9,"BOX10":3},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"RiBa 30 giorni","esito":"ordine","lotto_man":true},{"nome":"KUCCAGNA SRL","prov":"AL","note_conf":"","note_ord":"","formati":{"BOX6":18},"lotto":"l1795853909080","lotto_man":true,"stampato":true,"fp":false,"split":true,"pagamento":"RiBa 30 giorni"},{"nome":"KUCCAGNA SRL","prov":"AL","note_conf":"","note_ord":"","formati":{"BOX6":18},"lotto":"l1795853909080","lotto_man":true,"stampato":true,"fp":false,"split":true,"pagamento":"RiBa 30 giorni"},{"nome":"KUCCAGNA SRL","prov":"AL","note_conf":"","note_ord":"","formati":{"BOX6":24},"lotto":"l1795853909080","lotto_man":true,"stampato":true,"fp":false,"split":true,"pagamento":"RiBa 30 giorni"},{"nome":"KUCCAGNA SRL","prov":"AL","note_conf":"","note_ord":"","formati":{"PLAT30":1},"lotto":"l1795853909080","lotto_man":true,"stampato":true,"fp":false,"split":true,"pagamento":"RiBa 30 giorni"},{"nome":"KUCCAGNA SRL","prov":"AL","note_conf":"","note_ord":"","formati":{"PLAT30":4},"lotto":"l1795853909080","lotto_man":true,"stampato":true,"fp":false,"split":true,"pagamento":"RiBa 30 giorni"},{"nome":"KUCCAGNA X UNA VITA DA BIO","prov":"AL","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"RiBa 30 giorni","esito":"niente"},{"nome":"900004 PRIVATO CONFAI","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":17,"BOX10":5},"lotto":"l1795766547939","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"intestazione":true,"nome":"FUORI BERGAMO (BRESCIA)"},{"nome":"GHERIM SOCIETA' COOPERATIVA SOCIALE","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":7,"BOX6":11},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"RiBa 30 giorni","esito":"ordine","lotto_man":true},{"nome":"DA VITTORIO SRL - BRUSAPORTO","prov":"BG","note_conf":"","note_ci":"lotto/tmc","formati":{"PLAT30":5},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"RiBa 30 giorni","esito":"ordine","lotto_man":true,"note_ord":"28/12/2026"},{"nome":"GIU.LIO' RESTAURANT SRL - VECCHIO LARRY","prov":"BS","note_conf":"","formati":{"BOX10":12},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","note_ord":"CHIAMARE 347/4633551 mezz'ora prima di arrivare","lotto_man":true},{"nome":"BOTTEGA DEL GUSTO","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":10,"BOX6":10},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"L'ALBERETA SRL","prov":"BS","note_conf":"","note_ci":"SCAT MEDIA 3X30 PL CAD","formati":{"PLAT30":9},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico 30 giorni","esito":"ordine","colli":3,"lotto_man":true},{"nome":"CANTINE BIONDELLI","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico vista fattura","esito":"niente"},{"nome":"CENTRO SPESA CUCCHI S.N.C.","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico vista fattura","esito":"niente"},{"nome":"BONINI FRUTTA S.M.C.","prov":"BS","note_conf":"","note_ci":"","formati":{"BOX6":10},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"IL FUNGO BIO - CASTEL MELLA","prov":"BS","note_conf":"","note_ci":"","formati":{"PLAT30":3},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"GASTRONOMIA ALEXANDRA SNC","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico vista fattura","esito":"niente"},{"nome":"LANZANI ALESSANDRO 6C SNC","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico vista fattura","esito":"niente"},{"nome":"F.LLI SCHIVARDI S.N.C. DI FABIO SCHIVARDI","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS"},{"nome":"ORTOFRUTTA MILANO DEI F.LLI ABRAMI","prov":"BS","note_conf":"","note_ci":"","formati":{"BOX6":10},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"ZANCO GASTONE","prov":"AL","note_conf":"","note_ci":"","formati":{"SAC6":4,"BOX4":12},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"DA FEDERICO DI VRECH FEDERICO","prov":"BS","note_conf":"","note_ci":"","formati":{"BOX6":20},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"SIRANI SRL","prov":"BS","note_conf":"","note_ci":"","formati":{"PLAT30":5},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"RiBa 30 giorni","esito":"ordine","lotto_man":true},{"nome":"MACELLERIA STORICA DAL 1935 DI RAVERA","prov":"BS","note_conf":"","note_ci":"","formati":{"BOX6":10},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"IL FORNAIO CANTU - LA VENEZIANA","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS"},{"nome":"LA MELA SNC","prov":"BS","note_conf":"","note_ci":"","formati":{"BOX4":10,"BOX6":10},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"RISTORANTE LA SOSTA SRL","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS"},{"nome":"ATTITUDINE - RIVALE IN CITTA'","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"RiBa 30 giorni","esito":"niente"},{"nome":"LA BRACE DI COLOSIO SIMONE E C.","prov":"BS","note_conf":"","note_ci":"","formati":{"BOX6":15},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"HERMOSA CAFE'","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS","esito":"no risp."},{"nome":"BIGOL D'AI","prov":"BS","note_conf":"","note_ci":"P BOX FUORI","formati":{"BOX4":10,"BOX6":20},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"CESTO DELLE BONTA' DI ZAMPOLINI LAURA","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS"},{"nome":"IL FUNGO BIO - BRESCIA TRIUMPLINA","prov":"BS","note_conf":"","note_ci":"","formati":{"PLAT30":5},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"ANTICA TRATTORIA  PIE DEL DOS EREDI","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS"},{"nome":"LA BOTTEGA DEL CONTADINO SAS DI BANDEIRA","prov":"BS","note_conf":"","note_ci":"","formati":{"BOX6":10},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"ANTICA FORNERIA FORESTI","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS"},{"nome":"VIVILO GROUP SRL","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"RiBa 30 giorni"},{"nome":"GIACOMINI TOMMASO - DELLA CONTRADA","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":10,"BOX6":10},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"EDEN S.R.L. - LA PAGODA","prov":"BG","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS","esito":"niente"},{"nome":"EDEN S.R.L. - MASONE LA BOTTEGA","prov":"BG","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS","esito":"niente"},{"nome":"PODERE DELLA CAVAGA","prov":"BG","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico vista fattura","esito":"no risp."},{"nome":"F.LLI REBUFFINI SRL","prov":"BG","note_conf":"","note_ci":"3C. SACC- 3 C. BOX","formati":{"SAC6":36,"BOX4":54},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","colli":6,"lotto_man":true},{"nome":"F.LLI REBUFFINI SRL - CRACCO","prov":"BG","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico vista fattura","esito":"niente"},{"nome":"F.LLI REBUFFINI SRL - CRISTINA ORTOFRUTTA","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":50},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"intestazione":true,"nome":"FUORI PROGRAMMA"},{"nome":"GABELLINI ENRICA &CELETTI DANIELE snc","prov":"RN","note_conf":"","note_ci":"FLYER E DISPLAY","formati":{"BOX4":27},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico","note_ord":"SPEDIZIONE","esito":"ordine","lotto_man":true},{"nome":"900000 PRIVATO AL CANCELLO BG","prov":"","note_conf":"","note_ord":"C","formati":{"BOX10":6},"lotto":"l1795853909080","stampato":true,"fp":true,"pagamento":"contanti/POS","zona_cons":"RITIRO IN AZIENDA","esito":"ordine","lotto_man":true},{"nome":"900000 PRIVATO AL CANCELLO BG","prov":"","note_conf":"","note_ord":"C","formati":{"BOX10":2},"lotto":"l1795871276284","stampato":true,"fp":true,"pagamento":"contanti/POS","zona_cons":"RITIRO IN AZIENDA","esito":"ordine","lotto_man":true,"note_ci":"TAGLIALEGNA"},{"nome":"900000 PRIVATO AL CANCELLO BG","prov":"","note_conf":"","note_ord":"C","formati":{"BOX6":2},"lotto":"l1795871276284","stampato":true,"fp":true,"pagamento":"contanti/POS","zona_cons":"RITIRO IN AZIENDA","esito":"ordine","note_ci":"COPP. CHIMERA","lotto_man":true},{"intestazione":true,"nome":"UOVCAM00L · UOVCAM00S · UOVDEC00L · UOVROT00L"}]};
+const RIPRISTINO_0112={"Martedi":[{"intestazione":true,"nome":"BERGAMO (BASSA BERGAMASCA)"},{"nome":"XENIA SPA - AROMA","prov":"BG","note_conf":"","note_ord":"N. ORDINE: PO019720","formati":{"PLAT30":4},"lotto":"l1795853909080","stampato":true,"fp":true,"pagamento":"RiBa 30 giorni","zona_cons":"BERGAMO","esito":"ordine","lotto_man":true},{"nome":"COCO' SAS DI PASTA GIUSEPPE","prov":"BG","note_conf":"","note_ci":"SCADENZA SU SCATOLE","formati":{"BOX6":180},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"RiBa 30 giorni","esito":"ordine","colli":6,"lotto_man":true},{"nome":"LIBRERIA TERZO MONDO","prov":"BG","note_conf":"","note_ci":"STOP SCRIVE LUI X RIPARTENZA","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico vista fattura"},{"nome":"MACELLERIA MARCHESI SNC","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":10},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"AMANDLA COOPERATIVA","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":56},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"IL SOLE E TERRA SOC. COOPERATIVA","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":45,"BOX6":120,"BOX10":72},"lotto":"l1795766547939","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico 30 giorni","esito":"ordine","colli":9,"lotto_man":true},{"nome":"GINGER SNC","prov":"BG","note_conf":"","note_ci":"","formati":{"PLAT30":2},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"MACELLERIA GASTRONOMIA CARMINATI","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":4,"BOX6":6},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"TENNIS DI LEONARDO MORA E C. SAS","prov":"BG","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico vista fattura","esito":"no risp."},{"nome":"GALLO DYLAN","prov":"BG","note_conf":"","note_ord":"","formati":{"PLAT30":2,"BOX10":4},"lotto":"l1795853909080","stampato":true,"fp":true,"pagamento":"contanti/POS","zona_cons":"BERGAMO","esito":"ordine","lotto_man":true},{"nome":"900052 FRUTT'OSIO - MONDOFRUTTA","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":12},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"VALIETTI ELENA MARIA","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":15},"lotto":"l1795766547939","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"IL GIOPPINO SRL","prov":"BG","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS","esito":"niente"},{"nome":"L'ORTO DI GERY","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":20},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"PRIMIZIE DELIZIE SENZA GLUTINE SRL - SCARDINO CRISTOFERO","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":15},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"PRIVATO MICHAEL LICINI BG - 347/0749210","prov":"BG","note_conf":"","note_ord":"","formati":{"PLAT30":4},"lotto":"l1795853909080","stampato":true,"fp":true,"pagamento":"contanti","zona_cons":"BERGAMO","esito":"ordine","lotto_man":true},{"nome":"MINETTI 1980 SRL","prov":"BG","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico 30 giorni"},{"nome":"ORTOFRUTTA ROSBUCO DI E. & D. SNC","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":15},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"MACELLERIA UNDICI DI PIANTONI LUCA","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":20},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"ALIMENTARI ARCENE","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":10,"BOX6":14,"BOX10":5},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"ANNALISA BUGINI - LA BAITA DI TRANQUILLO","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":3,"BOX6":6,"BOX10":1},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"VENDERBE SRL","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":60},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"CUORDIFRUTTA DI FACCHINETTI SARA","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":8,"BOX6":24},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"L'ORTO DI JACK","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":40},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"PRIVATO OSCAR MAGNI","prov":"","note_conf":"","note_ord":"","formati":{"PLAT30":2},"lotto":"l1795853909080","stampato":true,"fp":true,"pagamento":"contanti/POS","zona_cons":"BERGAMO","esito":"ordine","lotto_man":true},{"nome":"PRIVATO NICOLO BLINI (MARCO PESSINA) PRIVATO TREVIGLIO","prov":"","note_conf":"","note_ci":"MARTEDI' 01/12 SI","formati":{"BOX10":6},"lotto":"l1795766547939","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"WORLDTASTE1956SRL","prov":"MI","note_conf":"","note_ci":"","formati":{"BOX6":6},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"WORLDTASTE1956SRL SPEDIZIONI","prov":"MI","note_conf":"","note_ci":"","formati":{"BOX6":12},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"KUCCAGNA SRL","prov":"AL","note_conf":"","note_ci":"","formati":{"BOX4":4,"BOX6":9,"BOX10":3},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"RiBa 30 giorni","esito":"ordine","lotto_man":true},{"nome":"KUCCAGNA SRL","prov":"AL","note_conf":"","note_ord":"","formati":{"BOX6":18},"lotto":"l1795853909080","lotto_man":true,"stampato":true,"fp":false,"split":true,"pagamento":"RiBa 30 giorni"},{"nome":"KUCCAGNA SRL","prov":"AL","note_conf":"","note_ord":"","formati":{"BOX6":18},"lotto":"l1795853909080","lotto_man":true,"stampato":true,"fp":false,"split":true,"pagamento":"RiBa 30 giorni"},{"nome":"KUCCAGNA SRL","prov":"AL","note_conf":"","note_ord":"","formati":{"BOX6":24},"lotto":"l1795853909080","lotto_man":true,"stampato":true,"fp":false,"split":true,"pagamento":"RiBa 30 giorni"},{"nome":"KUCCAGNA SRL","prov":"AL","note_conf":"","note_ord":"","formati":{"PLAT30":1},"lotto":"l1795853909080","lotto_man":true,"stampato":true,"fp":false,"split":true,"pagamento":"RiBa 30 giorni"},{"nome":"KUCCAGNA SRL","prov":"AL","note_conf":"","note_ord":"","formati":{"PLAT30":4},"lotto":"l1795853909080","lotto_man":true,"stampato":true,"fp":false,"split":true,"pagamento":"RiBa 30 giorni"},{"nome":"KUCCAGNA X UNA VITA DA BIO","prov":"AL","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"RiBa 30 giorni","esito":"niente"},{"nome":"900004 PRIVATO CONFAI","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":17,"BOX10":5},"lotto":"l1795766547939","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"intestazione":true,"nome":"FUORI BERGAMO (BRESCIA)"},{"nome":"GHERIM SOCIETA' COOPERATIVA SOCIALE","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":7,"BOX6":11},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"RiBa 30 giorni","esito":"ordine","lotto_man":true},{"nome":"DA VITTORIO SRL - BRUSAPORTO","prov":"BG","note_conf":"","note_ci":"lotto/tmc","formati":{"PLAT30":5},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"RiBa 30 giorni","esito":"ordine","lotto_man":true,"note_ord":"28/12/2026"},{"nome":"GIU.LIO' RESTAURANT SRL - VECCHIO LARRY","prov":"BS","note_conf":"","formati":{"BOX10":12},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","note_ord":"CHIAMARE 347/4633551 mezz'ora prima di arrivare","lotto_man":true},{"nome":"BOTTEGA DEL GUSTO","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":10,"BOX6":10},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"L'ALBERETA SRL","prov":"BS","note_conf":"","note_ci":"SCAT MEDIA 3X30 PL CAD","formati":{"PLAT30":9},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico 30 giorni","esito":"ordine","colli":3,"lotto_man":true},{"nome":"CANTINE BIONDELLI","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico vista fattura","esito":"niente"},{"nome":"CENTRO SPESA CUCCHI S.N.C.","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico vista fattura","esito":"niente"},{"nome":"BONINI FRUTTA S.M.C.","prov":"BS","note_conf":"","note_ci":"","formati":{"BOX6":10},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"IL FUNGO BIO - CASTEL MELLA","prov":"BS","note_conf":"","note_ci":"","formati":{"PLAT30":3},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"GASTRONOMIA ALEXANDRA SNC","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico vista fattura","esito":"niente"},{"nome":"LANZANI ALESSANDRO 6C SNC","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico vista fattura","esito":"niente"},{"nome":"F.LLI SCHIVARDI S.N.C. DI FABIO SCHIVARDI","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS"},{"nome":"ORTOFRUTTA MILANO DEI F.LLI ABRAMI","prov":"BS","note_conf":"","note_ci":"","formati":{"BOX6":10},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"ZANCO GASTONE","prov":"AL","note_conf":"","note_ci":"","formati":{"SAC6":4,"BOX4":12},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"DA FEDERICO DI VRECH FEDERICO","prov":"BS","note_conf":"","note_ci":"","formati":{"BOX6":20},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"SIRANI SRL","prov":"BS","note_conf":"","note_ci":"","formati":{"PLAT30":5},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"RiBa 30 giorni","esito":"ordine","lotto_man":true},{"nome":"MACELLERIA STORICA DAL 1935 DI RAVERA","prov":"BS","note_conf":"","note_ci":"","formati":{"BOX6":10},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"IL FORNAIO CANTU - LA VENEZIANA","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS"},{"nome":"LA MELA SNC","prov":"BS","note_conf":"","note_ci":"","formati":{"BOX4":10,"BOX6":10},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"RISTORANTE LA SOSTA SRL","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS"},{"nome":"ATTITUDINE - RIVALE IN CITTA'","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"RiBa 30 giorni","esito":"niente"},{"nome":"LA BRACE DI COLOSIO SIMONE E C.","prov":"BS","note_conf":"","note_ci":"","formati":{"BOX6":15},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"HERMOSA CAFE'","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS","esito":"no risp."},{"nome":"BIGOL D'AI","prov":"BS","note_conf":"","note_ci":"P BOX FUORI","formati":{"BOX4":10,"BOX6":20},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"CESTO DELLE BONTA' DI ZAMPOLINI LAURA","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS"},{"nome":"IL FUNGO BIO - BRESCIA TRIUMPLINA","prov":"BS","note_conf":"","note_ci":"","formati":{"PLAT30":5},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"ANTICA TRATTORIA  PIE DEL DOS EREDI","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS"},{"nome":"LA BOTTEGA DEL CONTADINO SAS DI BANDEIRA","prov":"BS","note_conf":"","note_ci":"","formati":{"BOX6":10},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"contanti/POS","esito":"ordine","lotto_man":true},{"nome":"ANTICA FORNERIA FORESTI","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS"},{"nome":"VIVILO GROUP SRL","prov":"BS","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"RiBa 30 giorni"},{"nome":"GIACOMINI TOMMASO - DELLA CONTRADA","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX4":10,"BOX6":10},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"nome":"EDEN S.R.L. - LA PAGODA","prov":"BG","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS","esito":"niente"},{"nome":"EDEN S.R.L. - MASONE LA BOTTEGA","prov":"BG","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"contanti/POS","esito":"niente"},{"nome":"PODERE DELLA CAVAGA","prov":"BG","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico vista fattura","esito":"no risp."},{"nome":"F.LLI REBUFFINI SRL","prov":"BG","note_conf":"","note_ci":"3C. SACC- 3 C. BOX","formati":{"SAC6":36,"BOX4":54},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","colli":6,"lotto_man":true},{"nome":"F.LLI REBUFFINI SRL - CRACCO","prov":"BG","note_conf":"","note_ci":"","formati":{},"lotto":"","stampato":false,"fp":false,"nascosto":true,"pagamento":"bonifico vista fattura","esito":"niente"},{"nome":"F.LLI REBUFFINI SRL - CRISTINA ORTOFRUTTA","prov":"BG","note_conf":"","note_ci":"","formati":{"BOX6":50},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico vista fattura","esito":"ordine","lotto_man":true},{"intestazione":true,"nome":"FUORI PROGRAMMA"},{"nome":"GABELLINI ENRICA &CELETTI DANIELE snc","prov":"RN","note_conf":"","note_ci":"FLYER E DISPLAY","formati":{"BOX4":27},"lotto":"l1795853909080","stampato":true,"fp":false,"nascosto":false,"pagamento":"bonifico anticipato","note_ord":"SPEDIZIONE","esito":"ordine","lotto_man":true},{"nome":"900000 PRIVATO AL CANCELLO BG","prov":"","note_conf":"","note_ord":"C","formati":{"BOX10":6},"lotto":"l1795853909080","stampato":true,"fp":true,"pagamento":"contanti/POS","zona_cons":"RITIRO IN AZIENDA","esito":"ordine","lotto_man":true},{"nome":"900000 PRIVATO AL CANCELLO BG","prov":"","note_conf":"","note_ord":"C","formati":{"BOX10":2},"lotto":"l1795871276284","stampato":true,"fp":true,"pagamento":"contanti/POS","zona_cons":"RITIRO IN AZIENDA","esito":"ordine","lotto_man":true,"note_ci":"TAGLIALEGNA"},{"nome":"900000 PRIVATO AL CANCELLO BG","prov":"","note_conf":"","note_ord":"C","formati":{"BOX6":2},"lotto":"l1795871276284","stampato":true,"fp":true,"pagamento":"contanti/POS","zona_cons":"RITIRO IN AZIENDA","esito":"ordine","note_ci":"COPP. CHIMERA","lotto_man":true},{"intestazione":true,"nome":"UOVCAM00L · UOVCAM00S · UOVDEC00L · UOVROT00L"}]};
 function ripristino0112(){
   const t=getTpl();if((t._fatte||[]).includes('rip0112'))return false;
   const salva=SETT;SETT='2026-11-30';
@@ -1742,35 +1938,9 @@ function applicaContatti1(){
 function setNote(idx,val){const lista=initG(GG);lista[idx].note_ord=val.trim();setG(GG,lista)}
 // nota per il centro di imballaggio: cambia il biglietto, quindi l'ordine torna da stampare
 function setNoteCi(idx,val){const lista=initG(GG);const c=lista[idx];const v=val.trim();if(v)c.note_ci=v;else delete c.note_ci;c.stampato=false;setG(GG,lista);render()}
-// un lotto scelto dal menu è "a mano": l'assegnazione automatica non lo cambia; scegliendo "—" la riga torna automatica
+// il lotto di ogni riga si sceglie solo a mano dal menu: il gestionale non lo assegna né lo cambia mai da solo
 // uova ancora libere in un lotto, senza contare quelle della riga indicata
 function liberoLotto(id,riga){const l=statoLotti().find(x=>x.id===id);if(!l)return 0;return l.rem+(riga&&riga.lotto===id?totUova(riga):0)}
-// divide una riga sui lotti aperti, dal primo in scadenza, senza mai superare le uova rimaste di un lotto:
-// la parte che non ci sta in nessun lotto resta senza lotto
-function distribuisciRiga(lista,c){
-  const d=dataDi(SETT,GG);c.lotto='';c.lotto_man=false;setG(GG,lista);
-  const lotti=lottiAperti().filter(l=>l.rem>0&&(!l.data||l.data<=d));
-  const rem={};lotti.forEach(l=>rem[l.id]=l.rem);
-  const serve={...c.formati};const parti=[];
-  for(const l of lotti){
-    if(!Object.values(serve).some(v=>v>0))break;const presi={};
-    FORMATI.forEach(f=>{if(!(serve[f]>0))return;const n=Math.min(serve[f],Math.floor(rem[l.id]/UPF[f]));if(n>0){presi[f]=n;serve[f]-=n;rem[l.id]-=n*UPF[f]}});
-    if(Object.keys(presi).length)parti.push([l.id,presi]);
-  }
-  const resto={};FORMATI.forEach(f=>{if(serve[f]>0)resto[f]=serve[f]});
-  const mancano=totUova({formati:resto});if(mancano)parti.push(['',resto]);
-  c.formati=parti[0][1];c.lotto=parti[0][0];
-  parti.slice(1).forEach(([id,q])=>inserisciSplit(lista,c,{nome:c.nome,prov:c.prov||'',note_conf:c.note_conf||'',note_ord:'',formati:q,lotto:id,lotto_man:false,stampato:false,fp:!!c.fp,split:true,split_auto:true,pagamento:c.pagamento||'',...(c.tipo_om?{tipo_om:c.tipo_om}:{}),...(c.zona_cons?{zona_cons:c.zona_cons}:{})}));
-  raggruppaSplit(lista);setG(GG,lista);
-  return {parti,mancano};
-}
-function avvisoDivisione(nome,l,ris){
-  const nomi=Object.fromEntries(getLotti().map(x=>[x.id,x.nome+(x.scadenza?' · lotto/TMC: '+fmtDM(x.scadenza):'')]));
-  const det=ris.parti.filter(p=>p[0]).map(([id,q])=>'• '+nomi[id]+': '+fmtU(totUova({formati:q}))+' uova').join('\n');
-  avviso('Il lotto '+l.nome+(l.scadenza?' · lotto/TMC: '+fmtDM(l.scadenza):'')+' non ha abbastanza uova per tutto l\'ordine di '+nome+'.\n\n'+
-    (det?'L\'ordine è stato diviso così:\n'+det:'Nessun lotto ha uova disponibili.')+
-    (ris.mancano?'\n\nAttenzione: mancano '+fmtU(ris.mancano)+' uova. Quella parte è rimasta senza lotto: aggiungi un lotto nella pagina Lotti e sceglilo a mano sulla riga.':''));
-}
 function setL(idx,lottoId){const lista=initG(GG);const c=lista[idx];
   // blocco: non si può scegliere un lotto che non ha abbastanza uova per l'ordine
   if(lottoId){const lib=liberoLotto(lottoId,c),tu=totUova(c);
@@ -1787,12 +1957,10 @@ function togliSplitDi(lista,idx,nome){while(idx<lista.length&&lista[idx].split&&
 // aggiunge sotto il cliente una riga per un altro lotto
 function dividiLotto(idx){
   const lista=initG(GG);const c=lista[idx];
-  const usati=lista.filter(x=>!x.intestazione&&x.nome===c.nome).map(x=>x.lotto).filter(Boolean);
-  const altro=lottiAperti().find(l=>l.rem>0&&!usati.includes(l.id));
   let k=idx+1;while(k<lista.length&&lista[k].split&&lista[k].nome===c.nome)k++;
   // divisione fatta a mano: i lotti di queste righe restano come li sceglie l'utente
   if(c.lotto)c.lotto_man=true;
-  lista.splice(k,0,{nome:c.nome,prov:c.prov||'',note_conf:c.note_conf||'',note_ord:'',formati:{},lotto:altro?altro.id:'',lotto_man:!!altro,stampato:false,fp:!!c.fp,split:true,pagamento:c.pagamento||'',...(c.tipo_om?{tipo_om:c.tipo_om}:{}),...(c.zona_cons?{zona_cons:c.zona_cons}:{})});
+  lista.splice(k,0,{nome:c.nome,prov:c.prov||'',note_conf:c.note_conf||'',note_ord:'',formati:{},lotto:'',lotto_man:false,stampato:false,fp:!!c.fp,split:true,pagamento:c.pagamento||'',...(c.tipo_om?{tipo_om:c.tipo_om}:{}),...(c.zona_cons?{zona_cons:c.zona_cons}:{})});
   setG(GG,lista);render();
 }
 function rmFP(idx){const lista=initG(GG);lista.splice(idx,1);setG(GG,lista);render()}
@@ -4155,12 +4323,16 @@ async function avvia(){
   const smn=seacManuela1();
   const sci=scontoIper1();
   const rip=ripristino0112();
+  const sm2=seacManuela2();
+  const dl6=doppioniListino06();
+  giroVenerdiMarina1();
   const scod=codiciSeac1();
-  const rq=riequilibraLotti();
   const fx=riempiFissiGiorni();
   buildAna();buildWeekNav();buildDtabs();
   render();
-  if(daBackup||fx||xl46||lt46||xl47||lt47||ct1||pv1||xl47b||lt47b||mar47||xl47e||sco||scr||nc0||ind1||nci||sel||pfp||apg||ip2||alf||lsc||dcm||smn||sci||rip||scod||cel||celx||tok||rq)sync(); // porta subito al server i dati nuovi
+  // all'avvio si inviano sempre le modifiche rimaste in sospeso, per esempio se l'app era stata chiusa prima dell'invio:
+  // se non c'è niente di nuovo il server non viene riscritto
+  sync(); // porta subito al server i dati nuovi
 }
 // ── INIT ──
 let _auth=null;try{_auth=ST.getItem('slv_ord_auth')}catch(e){}
