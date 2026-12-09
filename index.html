@@ -1661,8 +1661,10 @@ function zonaSelvino1(){
 // ad ogni avvio: le righe da oggi in avanti senza pagamento prendono quello scritto nell'anagrafica del cliente
 function allineaPagamenti(){
   const an=getAnag();let tot=false;
+  // da oggi in avanti ogni riga prende la modalità di pagamento dell'anagrafica, anche se in anagrafica è cambiata;
+  // restano com'erano solo le righe in cui il pagamento è stato scelto a mano sul giorno
   settAperte((l,g,w)=>{if(dataDi(w,g)<OGGI)return false;let m=false;
-    l.forEach(r=>{if(r.intestazione||r.omaggio||r.tipo_om||r.pagamento)return;const p=(an[r.nome]||{}).pagamento;if(p){r.pagamento=p;m=true}});if(m)tot=true;return m});
+    l.forEach(r=>{if(r.intestazione||r.omaggio||r.tipo_om||r.pag_man)return;const p=(an[r.nome]||{}).pagamento;if(p&&r.pagamento!==p){r.pagamento=p;m=true}});if(m)tot=true;return m});
   return tot;
 }
 // ── MESSAGGI WHATSAPP AI CLIENTI ──
@@ -1947,7 +1949,7 @@ function setL(idx,lottoId){const lista=initG(GG);const c=lista[idx];
     if(tu>lib){const l=getLotti().find(x=>x.id===lottoId)||{};render();
       avviso('Il lotto '+(l.nome||'')+(l.scadenza?' · lotto/TMC: '+fmtDM(l.scadenza):'')+' ha solo '+fmtU(Math.max(lib,0))+' uova libere, l\'ordine ne richiede '+fmtU(tu)+'.\n\nScegli un altro lotto.');return}}
   c.lotto=lottoId;c.lotto_man=!!lottoId;if(c.split_auto)delete c.split_auto;setG(GG,lista);render()}
-function setPag(idx,val){const lista=initG(GG);const n=lista[idx].nome;lista.forEach(c=>{if(!c.intestazione&&c.nome===n)c.pagamento=val});setG(GG,lista);if(lista.some(c=>c.split&&c.nome===n))render()}
+function setPag(idx,val){const lista=initG(GG);const n=lista[idx].nome;lista.forEach(c=>{if(!c.intestazione&&c.nome===n){c.pagamento=val;c.pag_man=true}});setG(GG,lista);if(lista.some(c=>c.split&&c.nome===n))render()}
 // toglie le righe aggiuntive di un cliente
 // mette una riga di lotto subito sotto la riga c e le sue altre righe di lotto
 function inserisciSplit(lista,c,r){let k=lista.indexOf(c);if(k<0){lista.push(r);return}k++;while(k<lista.length&&lista[k].split&&lista[k].nome===c.nome)k++;lista.splice(k,0,r)}
@@ -2716,7 +2718,7 @@ async function salvaCliente(){
   // provincia e nota aggiornate nei giri e nelle settimane aperte; il pagamento abituale riempie le righe ancora senza pagamento
   const t=getTpl();GIORNI.forEach(g=>(t[g]||[]).forEach(x=>{if(_isC(x,nome)){x.prov=prov;x.note_conf=note_conf}}));setTpl(t);
   settAperte(l=>{let m=false;l.forEach(x=>{if(!_isC(x,nome))return;if(x.prov!==prov||x.note_conf!==note_conf){x.prov=prov;x.note_conf=note_conf;m=true}if(pagamento&&!x.pagamento){x.pagamento=pagamento;m=true}});return m});
-  closeM('m-cliente');buildAna();renderClienti();buildDtabs();
+  closeM('m-cliente');allineaPagamenti();buildAna();renderClienti();buildDtabs();
   if(tenuti.length)avviso('"'+nome+'" è stato tolto dal giro, ma resta in questi giorni perché ha già un ordine inserito:\n'+tenuti.join('\n')+'\n\nSe l\'ordine non serve, eliminalo dalla pagina Ordini.');
 }
 // elimina dal tasto cestino dell'elenco clienti: stessa procedura della scheda cliente
@@ -2726,7 +2728,7 @@ async function eliminaClienteAnag(){
   if(!await chiedi('Eliminare definitivamente "'+nome+'" da tutti i giorni e dall\'anagrafica?\n\nLo storico delle settimane passate resta invariato.'))return;
   const tenuti=[];GIORNI.forEach(g=>tenuti.push(...togliDaGiro(nome,g)));
   const an=getAnag();delete an[nome];setAnag(an);
-  closeM('m-cliente');buildAna();renderClienti();buildDtabs();
+  closeM('m-cliente');allineaPagamenti();buildAna();renderClienti();buildDtabs();
   if(tenuti.length)avviso('"'+nome+'" resta in questi giorni perché ha già un ordine inserito:\n'+tenuti.join('\n'));
 }
 // ── STAMPA REPORT PER ZONE ────────────────────────────
@@ -4068,7 +4070,7 @@ function ordineSeac(b,g,w){
     FORMATI.filter(f=>tot[f]).forEach(f=>{
       const cod=seacCodArticolo(f,c.nome);if(!cod)err.push('manca il codice articolo Seac per '+f);
       const p=r5(prezzoCliente(c.nome,f));
-      if(Math.abs(Math.round(p*1000)-p*1000)>1e-6)avv.push(f+' a '+String(p).replace('.',',')+' €: oggi Seac tiene 3 decimali e lo taglierebbe');
+      // Seac ora tiene 5 decimali sui prezzi di vendita (tabella L21 Opzioni ditta, 09/12/2026)
       art.push({codiceArticolo:cod,quantita:tot[f],prezzo:p,formato:f});
     });
   }
