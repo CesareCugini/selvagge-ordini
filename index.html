@@ -273,6 +273,15 @@ table.xt td.td-n{padding:3px 5px}
 /* badge fp/stampato */
 .badge{font-size:9px;border-radius:3px;padding:1px 4px;font-weight:700;margin-left:4px;vertical-align:middle}
 .badge-fp{background:var(--straw-light);color:var(--rust)}
+.msel-bar{display:none;align-items:center;gap:10px;flex-wrap:wrap;background:var(--earth);color:#fff;border-radius:10px;padding:8px 12px;margin:0 0 8px;font-size:13px;position:sticky;top:0;z-index:30}
+.msel-bar.on{display:flex}
+.msel-bar b{font-size:15px}
+.msel-c{width:17px;height:17px;margin:0 6px 0 0;vertical-align:middle;cursor:pointer;accent-color:var(--moss)}
+.msel-z{display:inline-flex;align-items:center;gap:4px;margin-right:8px;font-size:11px;cursor:pointer;font-weight:400}
+tr.msel-on td{background:var(--moss-pale)!important}
+.spm-opz{display:flex;flex-direction:column;gap:8px;margin:0 0 12px}
+.spm-opz label{display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.4;color:var(--earth);cursor:pointer;border:1px solid var(--tan);border-radius:8px;padding:8px 10px}
+.spm-opz input{width:auto;margin:3px 0 0;flex:none;accent-color:var(--moss)}
 .badge-st{background:var(--moss-pale);color:var(--moss)}
 .badge-hid{background:#e5e7eb;color:#9ca3af}
 table.xt tbody tr.hid-row td{opacity:.35}
@@ -526,6 +535,7 @@ tr.intestazione-row:first-child td{border-top:0}
     <input type="text" id="src" placeholder="🔍 Cerca cliente..." oninput="render()">
     <button class="btn btn-ghost" id="btn-mostra-nasco" onclick="toggleNascosti()" style="font-size:11px">👁 Mostra nascosti</button>
     <button class="btn btn-straw" onclick="openFP()">+ Fuori programma</button>
+    <button class="btn btn-ghost" id="btn-msel" onclick="toggleMsel()" title="Seleziona più clienti, o intere zone, e spostali insieme in un altro giorno">☑ Sposta più clienti</button>
     <button class="btn btn-ghost" onclick="openProm('')" style="font-size:11px">🔔 Promemoria</button>
     <button class="btn btn-earth" onclick="openReport()">📋 Stampa report</button>
     <button class="btn btn-earth" id="btn-stsel" onclick="stampaSelezionati()" style="display:none">🖨 Stampa selezionati (<span id="n-sel">0</span>)</button>
@@ -535,6 +545,14 @@ tr.intestazione-row:first-child td{border-top:0}
   </div>
   <div id="rich-box"></div>
   <div id="prom-box"></div>
+  <div class="msel-bar" id="msel-bar">
+    <span><b id="msel-n">0</b> clienti selezionati</span>
+    <span style="opacity:.8;font-size:11px">Spunta i clienti, oppure la casella accanto al nome di una zona per prenderla tutta</span>
+    <span style="flex:1"></span>
+    <button class="btn btn-ghost btn-sm" style="background:#fff" onclick="mselTutti()">Seleziona tutto il giorno</button>
+    <button class="btn btn-moss btn-sm" onclick="openSpostaMulti()">⇄ Sposta…</button>
+    <button class="btn btn-ghost btn-sm" style="background:#fff" onclick="toggleMsel(false)">Annulla</button>
+  </div>
   <div class="wrap-table">
     <table class="xt">
       <thead><tr>
@@ -816,6 +834,23 @@ tr.intestazione-row:first-child td{border-top:0}
 </div>
 
 <!-- MODAL SPOSTA IN ALTRO GIORNO -->
+<div class="moverlay" id="m-spm">
+  <div class="modal" style="max-width:460px">
+    <h3>Sposta <span id="spm-n"></span> clienti</h3>
+    <p style="font-size:11px;color:var(--bark);margin:0 0 10px">Da <b id="spm-da"></b>. I clienti mantengono l'ordine in cui sono nel giro, con quantità, lotti, note e pagamento.</p>
+    <div class="spm-opz">
+      <label><input type="radio" name="spm-tipo" value="volta" checked onchange="spmTipo()"><span><b>Solo questa volta</b>: la consegna passa a un'altra data, per esempio per un giro anticipato o posticipato. Il giro fisso non cambia.</span></label>
+      <label><input type="radio" name="spm-tipo" value="sempre" onchange="spmTipo()"><span><b>Per sempre</b>: i clienti cambiano giorno nel giro fisso, con il loro ordine fisso, da questa settimana.</span></label>
+    </div>
+    <div class="frow" id="spm-r-data"><label>Nuova data di consegna</label><input type="date" id="spm-data" onchange="spmZone()"></div>
+    <div class="frow" id="spm-r-giorno" style="display:none"><label>Nuovo giorno</label><select id="spm-giorno" onchange="spmZone()"></select></div>
+    <div class="frow"><label>Zona</label><select id="spm-zona"></select></div>
+    <div class="mactions">
+      <button class="btn btn-ghost" onclick="closeM('m-spm')">Annulla</button>
+      <button class="btn btn-earth" onclick="salvaSpostaMulti()">Sposta</button>
+    </div>
+  </div>
+</div>
 <div class="moverlay" id="m-sposta">
   <div class="modal" style="max-width:420px">
     <h3>Sposta <span id="sp-nome"></span></h3>
@@ -1110,7 +1145,7 @@ function setTpl(t){ST.setItem('slv_giri_ts',String(Date.now()));LS.s('slv_giri_v
 function syncTpl(g,lista){
   const t=getTpl();const vecchi={};
   (t[g]||[]).forEach(x=>{if(!x.intestazione&&haFissoONota(x)&&!(x.nome in vecchi))vecchi[x.nome]=x});
-  t[g]=lista.filter(c=>!c.fp&&!c.split).map(c=>{const s=stripTpl(c);const v=vecchi[c.nome];
+  t[g]=lista.filter(c=>!c.fp&&!c.split&&!c.temp).map(c=>{const s=stripTpl(c);const v=vecchi[c.nome];
     if(!s.intestazione&&v){if(haFisso(v))s.fisso=v.fisso;if(v.fisso_nota)s.fisso_nota=v.fisso_nota}return s});
   setTpl(t);
 }
@@ -1239,7 +1274,7 @@ function statoLocale(){return ['slv_ord_v1','slv_giri_v1','slv_prom_v1','slv_ana
 // base, dati suoi e dati del server, campo per campo: tiene le modifiche di tutti e, solo se due persone
 // cambiano proprio lo stesso campo, vince l'ultima. Le righe degli ordini e dei giri hanno un codice fisso (id),
 // così ogni riga si unisce da sola anche se nel frattempo altri hanno aggiunto, tolto o spostato righe.
-const APP_VER=2026121609;
+const APP_VER=2026122301;
 const CHIAVI_STATO=[['ord','slv_ord_v1',null],['giri','slv_giri_v1','slv_giri_ts'],['prom','slv_prom_v1','slv_prom_ts'],['anag','slv_anag_v1','slv_anag_ts'],['listini','slv_listini_v1','slv_listini_ts'],['lotti','slv_lotti_v1','slv_lotti_ts'],['tempi','slv_tempi_v1','slv_tempi_ts'],['seac','slv_seac_v1','slv_seac_ts']];
 function eqv(a,b){
   if(a===b)return true;
@@ -1441,8 +1476,8 @@ function meseAnno(da,a){const x=parseIso(da),y=parseIso(a);
   if(x.getFullYear()===y.getFullYear())return MESI[x.getMonth()]+' – '+MESI[y.getMonth()]+' '+x.getFullYear();
   return MESI[x.getMonth()]+' '+x.getFullYear()+' – '+MESI[y.getMonth()]+' '+y.getFullYear();}
 function cambiaSett(n){vaiSett(addGiorni(SETT,7*n))}
-function vaiSett(s,g){SETT=s;if(g)GG=g;SEL.clear();document.getElementById('src').value='';buildWeekNav();buildDtabs();render()}
-function setGG(g){GG=g;SEL.clear();buildDtabs();render()}
+function vaiSett(s,g){SETT=s;if(g)GG=g;SEL.clear();MSEL.clear();document.getElementById('src').value='';buildWeekNav();buildDtabs();render()}
+function setGG(g){GG=g;SEL.clear();MSEL.clear();buildDtabs();render()}
 
 // ── RENDER ────────────────────────────────────────────
 let mostraNascosti=false;
@@ -1497,7 +1532,7 @@ function render(){setTimeout(altezzaTitoli,0);mostraNotaAut();
   tbody.innerHTML=filt.map(c=>{
     if(c.intestazione)return isZonaOm(c.nome)
       ?`<tr class="intestazione-row codici-row" data-idx="${lista.indexOf(c)}"><td colspan="${NCOL}">${CODICI_FONDO.map(k=>`<span>${k}</span>`).join('')}<span class="om-lbl">non pagano</span></td></tr>`
-      :`<tr class="intestazione-row" data-idx="${lista.indexOf(c)}"><td colspan="${NCOL}">${esc(c.nome)}${MODIFICA_ZONE&&!ZONE_FISSE.includes(c.nome)?`<button class="zn-ed" onclick="openZona(${lista.indexOf(c)})" title="Cambia il nome di questa zona">✏️ rinomina</button>`:''}</td></tr>`;
+      :`<tr class="intestazione-row" data-idx="${lista.indexOf(c)}"><td colspan="${NCOL}">${MSEL_ON?`<label class="msel-z" title="Seleziona tutti i clienti di questa zona"><input type="checkbox" class="msel-c" onchange="mselZona(${lista.indexOf(c)},this.checked)"></label>`:''}${esc(c.nome)}${MODIFICA_ZONE&&!ZONE_FISSE.includes(c.nome)?`<button class="zn-ed" onclick="openZona(${lista.indexOf(c)})" title="Cambia il nome di questa zona">✏️ rinomina</button>`:''}</td></tr>`;
     const idx=lista.indexOf(c);
     const tu=totUova(c),tp=totPlat(c),ti=totImporto(c);
     const chiusa=chiusureGG.find(p=>p.cliente===c.nome);
@@ -1510,7 +1545,7 @@ function render(){setTimeout(altezzaTitoli,0);mostraNotaAut();
     }).join('');
 
     const zcSel=c.fp&&!c.split?(()=>{const z=zonaCons(c,lista);return`<select class="zc-sel${z?'':' manca'}" onchange="setZC(${lista.indexOf(c)},this.value)" title="Zona di consegna: compare sul biglietto e nel report"><option value="">zona?</option>${ZONE_CONS.map(k=>`<option${k===z?' selected':''}>${k}</option>`).join('')}</select>`})():'';
-    const badges=zcSel+(c.fp&&!c.omaggio?`<span class="badge badge-fp">FP</span>`:'')+(c.omaggio?`<span class="badge badge-om" title="${TIPI_OM[tipoOm(c)]||''} · non paga">${etOm(c)}</span>`:'')+
+    const badges=zcSel+(c.spostato_da?`<span class="badge badge-fp" title="Consegna spostata da ${GIORNO_BREVE(c.spostato_da)} ${fmtD(c.spostato_da)}">⇄ da ${GIORNO_BREVE(c.spostato_da)} ${fmtDM(c.spostato_da)}</span>`:(c.fp&&!c.omaggio?`<span class="badge badge-fp">FP</span>`:''))+(c.omaggio?`<span class="badge badge-om" title="${TIPI_OM[tipoOm(c)]||''} · non paga">${etOm(c)}</span>`:'')+
                  (c.stampato?`<span class="badge badge-st">✓</span>`:'') +
                  (c.nascosto?`<span class="badge badge-hid">nascosto</span>`:'')+
                  (chiusa?`<span class="badge badge-chiuso" style="cursor:pointer" onclick="modProm('${chiusa.id}')" title="${esc(chiusa.testo||'')} · clicca per modificare">chiuso${chiusa.fine?' fino al '+fmtDM(chiusa.fine):''}</span>`:'')+
@@ -1527,8 +1562,8 @@ function render(){setTimeout(altezzaTitoli,0);mostraNotaAut();
     const fxr=fissiGG[c.nome];
     const pinHtml=`&nbsp;<span class="pin${fxr?' on':''}" onclick="openFisso(${idx})" title="${fxr?(haFisso(fxr)?'Ordine fisso del '+GG.toLowerCase()+': '+fmtFisso(fxr.fisso)+(fxr.fisso_nota?' · ':''):'Nota fissa del '+GG.toLowerCase()+': ')+esc(fxr.fisso_nota||''):'Imposta un ordine fisso per ogni '+GG.toLowerCase()}">📌</span>`;
 
-    return`<tr class="${cls}" data-idx="${idx}">
-      <td class="td-cl"><label class="selw" style="${tu>0&&!c.nascosto?'':'visibility:hidden'}" title="Seleziona per stampare"><input type="checkbox" class="selc" ${SEL.has(selKey(c))?'checked':''} onchange="toggleSel(this.dataset.n,this.checked)" data-n="${esc(selKey(c))}"></label>${c.split?'':`<span class="drag-h" onpointerdown="iniziaTrascina(event,${idx})" title="Tieni premuto e trascina per spostare il cliente">≡</span>`}${c.split?`<span class="split-nm cl-nm" title="${esc(c.nome)}">↳ ${esc(c.nome)}</span><span class="badge badge-split">altro lotto</span>`:`<span class="cl-nm" title="${esc(c.nome)}">${esc(c.nome)}</span>${waBtn(c.nome)}`}${c.split?'':badges}${c.split||c.fp?'':pinHtml}${ncHtml}${c.split?'':seacBadge(lista,idx)}</td>
+    return`<tr class="${cls}${MSEL_ON&&MSEL.has(c.id)?' msel-on':''}" data-idx="${idx}">
+      <td class="td-cl">${MSEL_ON?(c.split?'<span class="msel-c" style="display:inline-block"></span>':`<input type="checkbox" class="msel-c" data-id="${esc(c.id||'')}" ${MSEL.has(c.id)?'checked':''} onchange="mselRiga(this)" title="Seleziona per spostare">`):''}<label class="selw" style="${tu>0&&!c.nascosto&&!MSEL_ON?'':'display:none'}" title="Seleziona per stampare"><input type="checkbox" class="selc" ${SEL.has(selKey(c))?'checked':''} onchange="toggleSel(this.dataset.n,this.checked)" data-n="${esc(selKey(c))}"></label>${c.split?'':`<span class="drag-h" onpointerdown="iniziaTrascina(event,${idx})" title="Tieni premuto e trascina per spostare il cliente">≡</span>`}${c.split?`<span class="split-nm cl-nm" title="${esc(c.nome)}">↳ ${esc(c.nome)}</span><span class="badge badge-split">altro lotto</span>`:`<span class="cl-nm" title="${esc(c.nome)}">${esc(c.nome)}</span>${waBtn(c.nome)}`}${c.split?'':badges}${c.split||c.fp?'':pinHtml}${ncHtml}${c.split?'':seacBadge(lista,idx)}</td>
       <td class="td-ct">${c.split?'':`<select class="ct-f" onchange="cambiaContatto(this)" onmouseenter="tipNota(this)" onmouseleave="tipNotaOff()" onfocus="tipNotaOff()" data-n="${esc(c.nome)}">${opzContatto(contattoFisso(c.nome))}</select><input class="ct-e ${classeEsito(c.esito)}" list="dl-es" value="${esc(c.esito||'')}" placeholder="esito" title="Esito di questo giorno: ordine, niente, no risp…" onchange="setEsito(${idx},this.value,this)">`}</td>
       ${clienteGdo(c.nome,zonaDiRiga(lista,idx),c)?`<td class="td-n" colspan="2"><input class="nin${c.note_ci?' vv':''}" type="text" value="${esc(c.note_ci||'')}" placeholder="" title="Nota GDO: esce sia sul biglietto sia nel report" onchange="setNoteCi(${idx},this.value);tipNotaOff()" onmouseenter="tipNota(this)" onmouseleave="tipNotaOff()" oninput="tipNotaOff()">${!c.split?`<div class="gdo-box${gdoCompleto(c)?'':' manca'}" onclick="openGdo(${idx})" title="N. ordine, colli, bancali e lotto">${gdoRiassunto(c)||'📦 inserisci dati GDO'}</div>`:''}</td>`:`<td class="td-n"><input class="nin${c.note_ci?' vv':''}" type="text" value="${esc(c.note_ci||'')}" placeholder="—" title="Nota per il centro di imballaggio: esce sul biglietto" onchange="setNoteCi(${idx},this.value);tipNotaOff()" onmouseenter="tipNota(this)" onmouseleave="tipNotaOff()" oninput="tipNotaOff()"></td><td class="td-n"><input class="nin${noteVal?' vv':''}" type="text" value="${noteVal.replace(/"/g,'&quot;')}" placeholder="—" title="Nota per gli autisti: esce nel report" onchange="setNote(${idx},this.value);tipNotaOff()" onmouseenter="tipNota(this)" onmouseleave="tipNotaOff()" oninput="tipNotaOff()"></td>`}
       <td class="qty-cell td-co"><input class="qin${c.colli?' vv':''}" type="number" min="0" value="${c.colli||''}" title="Colli" onchange="setColli(${idx},this.value,this)" onfocus="this.select()"></td>
@@ -2239,6 +2274,134 @@ function salvaNuovo(){
   setG(g,lista);syncTpl(g,lista);buildAna();closeM('m-nuovo');
   if(g!==GG)GG=g;buildDtabs();render();
   setTimeout(()=>{[...document.querySelectorAll('#tbody td.td-cl')].find(td=>td.textContent.startsWith(nome))?.scrollIntoView({behavior:'smooth',block:'center'})},60);
+}
+// ── SPOSTAMENTO DI PIÙ CLIENTI INSIEME (16/12 → 23/12/2026) ──
+// si selezionano righe o zone intere del giorno e si spostano insieme:
+// "solo questa volta" porta la consegna a un'altra data, anche di un'altra settimana, senza toccare il giro fisso;
+// "per sempre" cambia il giorno nel giro fisso, come il tasto ⇄ della singola riga
+let MSEL_ON=false;const MSEL=new Set();
+const nomeG=g=>g==='Sabato'?'sabato':g.toLowerCase().replace(/i$/,'ì');
+const GIORNO_BREVE=iso=>{const g=giornoDi(iso);return g?g.slice(0,3).toLowerCase():''};
+function toggleMsel(v){MSEL_ON=v===undefined?!MSEL_ON:v;MSEL.clear();
+  const b=document.getElementById('btn-msel');if(b)b.classList.toggle('btn-earth',MSEL_ON);
+  mselBar();render()}
+function mselBar(){const bar=document.getElementById('msel-bar');if(!bar)return;bar.classList.toggle('on',MSEL_ON);document.getElementById('msel-n').textContent=MSEL.size}
+function mselRiga(el){const id=el.dataset.id;if(!id)return;if(el.checked)MSEL.add(id);else MSEL.delete(id);el.closest('tr').classList.toggle('msel-on',el.checked);mselBar()}
+// righe spostabili della zona che parte dall'intestazione h (fino alla zona successiva)
+function righeZona(lista,h){const out=[];for(let j=h+1;j<lista.length&&!lista[j].intestazione;j++){const c=lista[j];if(!c.split&&!c.nascosto&&c.id)out.push(c)}return out}
+function mselZona(h,on){const lista=initG(GG);righeZona(lista,h).forEach(c=>{if(on)MSEL.add(c.id);else MSEL.delete(c.id)});
+  document.querySelectorAll('#tbody input.msel-c[data-id]').forEach(el=>{el.checked=MSEL.has(el.dataset.id);el.closest('tr').classList.toggle('msel-on',el.checked)});mselBar()}
+function mselTutti(){const lista=initG(GG);const tutti=lista.filter(c=>!c.intestazione&&!c.split&&!c.nascosto&&c.id);
+  const gia=tutti.every(c=>MSEL.has(c.id));tutti.forEach(c=>{if(gia)MSEL.delete(c.id);else MSEL.add(c.id)});render();mselBar()}
+function spmTipo(){const v=(document.querySelector('input[name=spm-tipo]:checked')||{}).value;
+  document.getElementById('spm-r-data').style.display=v==='volta'?'':'none';document.getElementById('spm-r-giorno').style.display=v==='sempre'?'':'none';spmZone()}
+// zone del giorno di arrivo; la prima scelta tiene ogni cliente nella zona da cui parte
+function spmZone(){const v=(document.querySelector('input[name=spm-tipo]:checked')||{}).value;
+  let g=v==='sempre'?document.getElementById('spm-giorno').value:giornoDi(document.getElementById('spm-data').value||'')||'';
+  const sel=document.getElementById('spm-zona');const z=g?zoneDi(g).filter(n=>!isZonaOm(n)):[];
+  sel.innerHTML='<option value="__STESSA__">La stessa zona da cui parte ogni cliente</option>'+z.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('')}
+function openSpostaMulti(){
+  const lista=initG(GG);const sel=lista.filter(c=>MSEL.has(c.id));
+  if(!sel.length){avviso('Seleziona almeno un cliente: spunta le caselle accanto ai nomi, oppure quella accanto al nome di una zona.');return}
+  const d0=dataDi(SETT,GG);
+  if(d0<OGGI){avviso('Il '+nomeG(GG)+' '+fmtD(d0)+' è già passato: le consegne dei giorni passati non si spostano.');return}
+  document.getElementById('spm-n').textContent=sel.length;
+  document.getElementById('spm-da').textContent=nomeG(GG)+' '+fmtD(d0);
+  document.querySelector('input[name=spm-tipo][value=volta]').checked=true;
+  const di=document.getElementById('spm-data');di.min=OGGI;di.value='';
+  fillGiorni('spm-giorno',GIORNI.find(g=>g!==GG),GG);
+  spmTipo();document.getElementById('m-spm').classList.add('open');
+}
+// lavora sulla settimana w senza cambiare quella visualizzata
+function inSett(w,fn){const s0=SETT;SETT=w;try{return fn()}finally{SETT=s0}}
+// posizione in cui inserire una zona nuova: prima di FUORI PROGRAMMA e delle zone degli omaggi
+function posZonaNuova(lista){const i=lista.findIndex(x=>x.intestazione&&(x.nome==='FUORI PROGRAMMA'||isZonaOm(x.nome)));return i<0?lista.length:i}
+// inserisce le righe in blocco in fondo alla zona; se la zona manca si crea prima di FUORI PROGRAMMA:
+// per sempre entra nel giro fisso, solo questa volta è una zona temporanea che il giro fisso ignora
+function inserisciBlocco(lista,righe,zona,perSempre){
+  if(zona&&!lista.some(x=>x.intestazione&&x.nome===zona)){
+    const h={intestazione:true,nome:zona};if(!perSempre)h.temp=true;
+    lista.splice(posZonaNuova(lista),0,h);
+  }
+  let pos;
+  if(!zona){pos=lista.findIndex(x=>x.intestazione);if(pos<0)pos=lista.length}
+  else{const h=lista.findIndex(x=>x.intestazione&&x.nome===zona);pos=h+1;while(pos<lista.length&&!lista[pos].intestazione)pos++}
+  lista.splice(pos,0,...righe);
+}
+// toglie le zone temporanee rimaste vuote
+function togliZoneTemp(lista){for(let i=lista.length-1;i>=0;i--){const x=lista[i];if(x.intestazione&&x.temp&&(i+1>=lista.length||lista[i+1].intestazione))lista.splice(i,1)}return lista}
+async function salvaSpostaMulti(){
+  const tipo=(document.querySelector('input[name=spm-tipo]:checked')||{}).value;
+  const zonaSc=document.getElementById('spm-zona').value;
+  const d0=dataDi(SETT,GG);
+  const da=initG(GG);
+  // gruppi da spostare, nell'ordine del giro: riga principale, sue righe di altri lotti, zona di partenza
+  const gruppi=[];da.forEach((c,i)=>{if(c.intestazione||c.split||!MSEL.has(c.id))return;
+    const righe=[c];for(let k=i+1;k<da.length&&da[k].split&&da[k].nome===c.nome;k++)righe.push(da[k]);
+    gruppi.push({c,righe,zona:zonaDiRiga(da,i)})});
+  if(!gruppi.length){closeM('m-spm');return}
+  const zonaDi=gr=>zonaSc==='__STESSA__'?gr.zona:zonaSc;
+  if(tipo==='sempre'){
+    const g=document.getElementById('spm-giorno').value;if(!g||g===GG){avviso('Scegli il nuovo giorno');return}
+    const dest=initG(g);
+    const doppi=gruppi.filter(gr=>!gr.c.fp&&dest.some(x=>!x.intestazione&&!x.fp&&x.nome===gr.c.nome)).map(gr=>gr.c.nome);
+    if(doppi.length&&!await chiediSiNo('Sono già nel giro di '+nomeG(g)+':\n• '+doppi.join('\n• ')+'\n\nSpostarli comunque? Compariranno due volte.'))return;
+    const fissi={};gruppi.forEach(gr=>{if(!gr.c.fp){const fx=fissoDi(GG,gr.c.nome);if(fx)fissi[gr.c.nome]=fx}});
+    const via=new Set(gruppi.flatMap(gr=>gr.righe));
+    const resta=da.filter(x=>!via.has(x));
+    // si inseriscono zona per zona, mantenendo l'ordine
+    const perZona=[];gruppi.forEach(gr=>{const z=zonaDi(gr);let b=perZona.find(p=>p.z===z);if(!b)perZona.push(b={z,righe:[]});gr.righe.forEach(r=>{r.stampato=false;b.righe.push(r)})});
+    perZona.forEach(b=>inserisciBlocco(dest,b.righe,b.z,true));
+    setG(GG,resta);syncTpl(GG,resta);setG(g,dest);syncTpl(g,dest);
+    Object.entries(fissi).forEach(([n,fx])=>setFisso(g,n,fx.fisso,fx.fisso_nota));
+    closeM('m-spm');toggleMsel(false);allineaPagamenti();buildDtabs();render();
+    avviso(gruppi.length+' clienti spostati per sempre al '+nomeG(g)+'.\n\nDa questa settimana sono nel giro del '+nomeG(g)+' con il loro ordine fisso. Le settimane successive già aperte restano come sono.');
+    return;
+  }
+  // solo questa volta
+  const d=document.getElementById('spm-data').value;
+  if(!d){avviso('Scegli la nuova data di consegna');return}
+  const g=giornoDi(d);
+  if(!g){avviso('Il '+fmtD(d)+' è domenica: scegli un giorno da lunedì a sabato.');return}
+  if(d<OGGI){avviso('La data '+fmtD(d)+' è già passata.');return}
+  if(d===d0){avviso('È lo stesso giorno di partenza: scegli un\'altra data.');return}
+  const w=lunediDi(parseIso(d));
+  const dest=inSett(w,()=>initG(g).slice());
+  // clienti che nel giorno di arrivo hanno già un ordine
+  const conOrd=gruppi.filter(gr=>dest.some(x=>!x.intestazione&&!x.split&&x.nome===gr.c.nome&&!x.nascosto&&totUova(x)>0)).map(gr=>gr.c.nome);
+  if(conOrd.length&&!await chiediSiNo('Il '+fmtD(d)+' hanno già un ordine:\n• '+conOrd.join('\n• ')+'\n\nSpostarli comunque? Avranno due righe quel giorno.'))return;
+  const perZona=[];
+  gruppi.forEach(gr=>{
+    const copia=gr.righe.map(r=>{const x=JSON.parse(JSON.stringify(r));delete x.id;x.stampato=false;delete x.nascosto;return x});
+    const principale=copia[0];
+    // il cliente è nel giro del giorno di arrivo e quel giorno non ha ancora un ordine: si usa la sua riga
+    const k=dest.findIndex(x=>!x.intestazione&&!x.split&&!x.fp&&x.nome===gr.c.nome&&totUova(x)===0);
+    if(k>=0&&!conOrd.includes(gr.c.nome)){
+      const r=dest[k];const keep={id:r.id,nome:r.nome,prov:r.prov,note_conf:r.note_conf,prima_nasc:!!r.nascosto};
+      Object.keys(r).forEach(key=>delete r[key]);Object.assign(r,principale,keep);delete r.fp;delete r.zona_cons;
+      // segno "spostato da": si tiene il giorno di origine; se si torna proprio a quel giorno, il segno sparisce
+      const orig=gr.c.spostato_da||d0;if(orig===d)delete r.spostato_da;else r.spostato_da=orig;
+      // le righe degli altri lotti seguono la riga
+      let j=k+1;while(j<dest.length&&dest[j].split&&dest[j].nome===r.nome)dest.splice(j,1);
+      dest.splice(k+1,0,...copia.slice(1));
+      return;
+    }
+    principale.fp=true;if(!principale.zona_cons){const zc=zonaCons(gr.c,da);if(zc)principale.zona_cons=zc}
+    {const orig=gr.c.spostato_da||d0;if(orig===d)delete principale.spostato_da;else principale.spostato_da=orig}
+    const z=zonaDi(gr);let b=perZona.find(p=>p.z===z);if(!b)perZona.push(b={z,righe:[]});b.righe.push(...copia);
+  });
+  perZona.forEach(b=>inserisciBlocco(dest,b.righe,b.z,false));
+  // nel giorno di partenza: i clienti del giro restano nascosti e senza ordine, i fuori programma si tolgono
+  gruppi.forEach(gr=>{const i=da.indexOf(gr.c);if(i<0)return;da.splice(i+1,gr.righe.length-1);
+    if(gr.c.fp)da.splice(i,1);
+    // una riga del giro riempita da uno spostamento precedente torna com'era, vuota; le altre restano nascoste
+    else{const c=gr.c;c.formati={};c.lotto='';delete c.lotto_man;c.stampato=false;c.nascosto=('prima_nasc' in c)?c.prima_nasc:true;if(!c.nascosto)delete c.nascosto;delete c.prima_nasc;delete c.spostato_da}});
+  dest.forEach(x=>{if(!x.spostato_da)delete x.prima_nasc});
+  togliZoneTemp(dest);togliZoneTemp(da);
+  inSett(w,()=>setG(g,dest));setG(GG,da);
+  closeM('m-spm');toggleMsel(false);allineaPagamenti();buildDtabs();render();
+  const nNasc=gruppi.filter(gr=>!gr.c.fp&&gr.c.nascosto).length;
+  avviso(gruppi.length+' clienti spostati a '+nomeG(g)+' '+fmtD(d)+', solo per questa volta. Il giro fisso non cambia.'+(nNasc?'\n\nNel '+nomeG(GG)+' '+fmtD(d0)+' '+(nNasc===1?'un cliente del giro resta':nNasc+' clienti del giro restano')+' come "nascosti", senza ordine.':''));
 }
 let SP_IDX=null;
 function openSposta(idx){
