@@ -1160,6 +1160,10 @@ function setFisso(g,nome,q,nota){
   if(nota)x.fisso_nota=nota;else delete x.fisso_nota;
   setTpl(t);return true;
 }
+// stesse quantità (contano solo i formati con quantità maggiore di zero)
+function ugualeQ(a,b){const k=o=>Object.entries(o||{}).filter(([f,q])=>+q>0).map(([f,q])=>f+':'+(+q)).sort().join(',');return k(a)===k(b)}
+// riga ancora con le quantità messe in automatico dall'ordine fisso precedente: non toccata a mano, senza esito, non stampata
+function rigaDaFissoVecchio(r,vecchio){return !!(vecchio&&totUova(r)>0&&ugualeQ(r.formati,vecchio)&&!r.esito&&!r.stampato)}
 function fmtFisso(q){q=q||{};return FORMATI.filter(f=>(q[f]||0)>0).map(f=>f+'×'+q[f]).join(' ')}
 // nelle settimane già aperte, da oggi in avanti, riempie le righe ancora vuote; perGiorno: {giorno:{nome:{q,nota}}}
 function riempiFissiAperte(perGiorno){
@@ -1274,7 +1278,7 @@ function statoLocale(){return ['slv_ord_v1','slv_giri_v1','slv_prom_v1','slv_ana
 // base, dati suoi e dati del server, campo per campo: tiene le modifiche di tutti e, solo se due persone
 // cambiano proprio lo stesso campo, vince l'ultima. Le righe degli ordini e dei giri hanno un codice fisso (id),
 // così ogni riga si unisce da sola anche se nel frattempo altri hanno aggiunto, tolto o spostato righe.
-const APP_VER=2026122301;
+const APP_VER=2026123001;
 const CHIAVI_STATO=[['ord','slv_ord_v1',null],['giri','slv_giri_v1','slv_giri_ts'],['prom','slv_prom_v1','slv_prom_ts'],['anag','slv_anag_v1','slv_anag_ts'],['listini','slv_listini_v1','slv_listini_ts'],['lotti','slv_lotti_v1','slv_lotti_ts'],['tempi','slv_tempi_v1','slv_tempi_ts'],['seac','slv_seac_v1','slv_seac_ts']];
 function eqv(a,b){
   if(a===b)return true;
@@ -1913,6 +1917,18 @@ function togliUndici1912(){
   if(Array.isArray(l)){const n=l.filter(x=>!(x&&!x.intestazione&&x.nome==='MACELLERIA UNDICI'&&!Object.values(x.formati||{}).some(q=>+q)));
     if(n.length!==l.length){o['2026-12-14'].Sabato=n;o['2026-12-14']._ts=Date.now();LS.s('slv_ord_v1',o)}}
   const t2=getTpl();t2._fatte=(t2._fatte||[]).concat('und1912');setTpl(t2);return true;
+}
+// 3BMETEO Ponte San Pietro: l'ordine fisso del giovedì è 6 box da 10, non 2 plateaux; le settimane già aperte
+// avevano ancora i 2 plateaux messi in automatico e cambiare l'ordine fisso non li correggeva (30/12/2026)
+function meteoPonte3012(){
+  const t=getTpl();if((t._fatte||[]).includes('meteo3012'))return false;
+  const N='3BMETEO - PONTE SAN PIETRO',V={PLAT30:2},Q={BOX10:6};
+  const x=(t.Giovedi||[]).find(y=>!y.intestazione&&y.nome===N);
+  if(x&&(!haFisso(x)||ugualeQ(x.fisso,V))){x.fisso={...Q}}
+  t._fatte=(t._fatte||[]).concat('meteo3012');setTpl(t);
+  settAperte((l,g,w)=>{if(g!=='Giovedi'||dataDi(w,g)<OGGI)return false;let mod=false;
+    l.forEach(r=>{if(!r.intestazione&&!r.split&&r.nome===N&&rigaDaFissoVecchio(r,V)){r.formati={...Q};mod=true}});return mod});
+  return true;
 }
 // promozioni Iperal 2027 concordate: 5% sul box da 4 nelle finestre di sell-in (16/12/2026)
 function promoIperal2027(){
@@ -2629,18 +2645,19 @@ function salvaFisso(){
       closeM('m-fisso');render();return}
   }
   const prima=fissoDi(GG,FX_NOME);const notaPrima=prima?(prima.fisso_nota||''):'';
+  const vecchio=prima&&haFisso(prima)&&!ugualeQ(prima.fisso,q)?{...prima.fisso}:null;
   const nota=sempre?testo:'';
   if(!setFisso(GG,FX_NOME,q,nota)){avviso('Questo cliente non fa parte del giro fisso di '+GG+': aggiungilo dalla scheda Clienti.');return}
   // la settimana visualizzata: se la riga è vuota prende l'ordine fisso; la nota scelta si scrive comunque
   const lista=initG(GG);const r=lista.find(x=>!x.intestazione&&!x.split&&x.nome===FX_NOME);
-  if(r){if(haQ&&totUova(r)===0&&dataDi(SETT,GG)>=OGGI){r.formati={...q};r.stampato=false}
+  if(r){if(haQ&&(totUova(r)===0||rigaDaFissoVecchio(r,vecchio))&&dataDi(SETT,GG)>=OGGI){r.formati={...q};r.stampato=false}
     // la nota della riga segue quella della finestra, anche quando viene cancellata
     if((r.note_ci||'')===notaPrima||!r.note_ci)r.note_ci=testo;setG(GG,lista)}
   // le altre settimane aperte, da oggi in avanti: quantità nelle righe vuote, nota aggiornata dove c'era quella vecchia
   settAperte((l,g,w)=>{
     if(g!==GG||w===SETT||dataDi(w,g)<OGGI)return false;let mod=false;
     l.forEach(x=>{if(x.intestazione||x.split||x.fp||x.nome!==FX_NOME)return;
-      if(haQ&&totUova(x)===0&&!x.nascosto&&!chiusuraDi(x.nome,dataDi(w,g))){x.formati={...q};x.stampato=false;mod=true}
+      if(haQ&&(totUova(x)===0||rigaDaFissoVecchio(x,vecchio))&&!x.nascosto&&!chiusuraDi(x.nome,dataDi(w,g))){x.formati={...q};x.stampato=false;mod=true}
       if((x.note_ci||'')===notaPrima&&notaPrima!==nota){x.note_ci=nota;mod=true}
       else if(!x.note_ci&&nota){x.note_ci=nota;mod=true}});
     return mod});
@@ -4702,6 +4719,7 @@ async function avvia(){
   listiniSeac1612();
   promoIperal2027();
   togliUndici1912();
+  meteoPonte3012();
   nomiAnagrafica1612();
   const fx=riempiFissiGiorni();
   buildAna();buildWeekNav();buildDtabs();
